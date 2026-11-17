@@ -522,9 +522,10 @@ function authForms(root) {
   const show = (t) => {
     $$('[data-t]', root).forEach((b) => b.classList.toggle('active', b.dataset.t === t));
     if (t === 'login') {
-      f.innerHTML = '<div class="field"><label>Broj telefona</label><input name="login" inputmode="tel" autocomplete="username"></div><div class="field"><label>Lozinka</label><input type="text" name="password" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off"></div><div id="e"></div><button class="btn primary" id="go">Prijava</button>';
+      f.innerHTML = '<div class="field"><label>Broj telefona</label><input name="login" inputmode="tel" autocomplete="username"></div><div class="field"><label>Lozinka</label><div class="pwrow"><input type="text" name="password" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off"><button type="button" class="btn sm kb-btn" data-kb="password" title="Ne ide kucanje? Unesite klikom/dodirom">⌨️</button></div></div><div id="e"></div><button class="btn primary" id="go">Prijava</button>';
       $('#go', f).onclick = async () => { try { await api('POST', 'auth/login', { login: val(f, 'login'), password: val(f, 'password') }); go(); } catch (e) { errBox($('#e', f), e); } };
       $('[name=password]', f).onkeydown = (e) => e.key === 'Enter' && $('#go', f).click();
+      $('[data-kb=password]', f).onclick = () => openClickKeyboard($('[name=password]', f));
     }
     if (t === 'reg') {
       f.innerHTML = '<div class="row"><div class="field"><label>Ime *</label><input name="first_name" autocomplete="given-name"></div><div class="field"><label>Prezime *</label><input name="last_name" autocomplete="family-name"></div></div><div class="field"><label>Telefon *</label><input name="phone" inputmode="tel" autocomplete="tel"></div><div class="field"><label>Email *</label><input type="email" name="email" autocomplete="email"></div><div class="field"><label>Lozinka * (najmanje 8 znakova)</label><input type="text" name="password" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off"></div><div id="e"></div><button class="btn primary" id="go">Pošalji kod na email</button>';
@@ -812,6 +813,33 @@ async function userCard(id) {
     $$('[data-fg]', p).forEach((b) => (b.onclick = async () => { const r = await askText('Razlog oprosta:'); if (!r) return; try { await api('POST', 'debts/' + b.dataset.fg + '/forgive', { reason: r }); re(); } catch (er) { errBox($('#pe', p), er); } }));
     $$('[data-res]', p).forEach((b) => (b.onclick = () => openReservation(+b.dataset.res)));
   });
+}
+
+// Unos klikom/dodirom, bez tastature — za slučaj da nešto (dodatak za lozinke, OS) blokira kucanje
+// u polje. Dugme je u HTML-u OD POČETKA (ne dodaje se naknadno), pa se ništa ne pomjera u DOM-u.
+function openClickKeyboard(input) {
+  const upper = { v: false };
+  const box = document.createElement('div'); box.className = 'rs-modal'; box.style.zIndex = 80;
+  const rows = ['1234567890', 'qwertyuiop', 'asdfghjkl', 'zxcvbnm'];
+  const keys = (up) => rows.map((r) => '<div class="kb-row">' + r.split('').map((c) => '<button type="button" class="kb-k" data-c="' + (up ? c.toUpperCase() : c) + '">' + (up ? c.toUpperCase() : c) + '</button>').join('') + '</div>').join('');
+  box.innerHTML = '<div class="box" style="max-width:420px"><h3>Unos klikom (bez tastature)</h3>' +
+    '<div class="field"><label>Trenutni unos</label><input id="kb-preview" readonly style="font-size:18px;letter-spacing:1px"></div>' +
+    '<div id="kb-keys">' + keys(false) + '</div>' +
+    '<div class="btns" style="margin-top:8px"><button type="button" class="btn" id="kb-shift">VELIKA/mala</button><button type="button" class="btn" id="kb-space">razmak</button><button type="button" class="btn danger" id="kb-back">⌫ obriši zadnje</button><button type="button" class="btn danger" id="kb-clear">Obriši sve</button></div>' +
+    '<div class="btns" style="margin-top:10px"><button type="button" class="btn primary" id="kb-ok">Gotovo — prebaci u polje</button><button type="button" class="btn" id="kb-cancel">Zatvori</button></div></div>';
+  document.body.appendChild(box);
+  let v = input.value || '';
+  const preview = $('#kb-preview', box);
+  const bind = () => $$('.kb-k', box).forEach((b) => (b.onclick = () => { v += b.dataset.c; render(); }));
+  const render = () => { preview.value = v; $('#kb-keys', box).innerHTML = keys(upper.v); bind(); };
+  $('#kb-shift', box).onclick = () => { upper.v = !upper.v; render(); };
+  $('#kb-space', box).onclick = () => { v += ' '; render(); };
+  $('#kb-back', box).onclick = () => { v = v.slice(0, -1); render(); };
+  $('#kb-clear', box).onclick = () => { v = ''; render(); };
+  $('#kb-cancel', box).onclick = () => box.remove();
+  $('#kb-ok', box).onclick = () => { input.value = v; input.dispatchEvent(new Event('input', { bubbles: true })); box.remove(); };
+  box.onclick = (e) => { if (e.target === box) box.remove(); };
+  render();
 }
 
 // ============================================================ start

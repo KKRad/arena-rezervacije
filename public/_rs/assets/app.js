@@ -528,7 +528,7 @@ function authForms(root) {
     if (t === 'login') {
       f.innerHTML = '<div class="field"><label>Broj telefona</label><input name="login" inputmode="tel" autocomplete="username"' + PWIGNORE + '></div><div class="field"><label>Lozinka</label><input type="text" name="password" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off"' + PWIGNORE + '></div><div id="e"></div><button class="btn primary" id="go">Prijava</button>';
       $('#go', f).onclick = async () => { try { await api('POST', 'auth/login', { login: val(f, 'login'), password: val(f, 'password') }); go(); } catch (e) { errBox($('#e', f), e); } };
-      $('[name=password]', f).onkeydown = (e) => e.key === 'Enter' && $('#go', f).click();
+      $('[name=password]', f).onkeydown = (e) => { if (e.key === 'Enter') $('#go', f).click(); };
     }
     if (t === 'reg') {
       f.innerHTML = '<div class="row"><div class="field"><label>Ime *</label><input name="first_name" autocomplete="given-name"></div><div class="field"><label>Prezime *</label><input name="last_name" autocomplete="family-name"></div></div><div class="field"><label>Telefon *</label><input name="phone" inputmode="tel" autocomplete="tel"></div><div class="field"><label>Email *</label><input type="email" name="email" autocomplete="email"></div><div class="field"><label>Lozinka * (najmanje 8 znakova)</label><input type="text" name="password" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off"' + PWIGNORE + '></div><div id="e"></div><button class="btn primary" id="go">Pošalji kod na email</button>';

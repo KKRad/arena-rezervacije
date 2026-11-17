@@ -272,17 +272,20 @@ final class Api
     {
         $this->staff('res.write');
         $q = trim($q);
-        if (mb_strlen($q) < 2) return [];
-        $digits = preg_replace('/\D+/', '', $q);
-        $rows = [];
-        if (strlen($digits) >= 3) {
-            $norm = Phone::normalize($q);
-            $tail = substr($digits, str_starts_with($digits, '0') ? 1 : 0);
-            $rows = Db::all("SELECT * FROM users WHERE role = 'guest' AND (phone = ? OR phone LIKE ?) LIMIT 15", [$norm, '%' . $tail . '%']);
-        }
-        if (!$rows) {
-            $like = '%' . $q . '%';
-            $rows = Db::all("SELECT * FROM users WHERE role = 'guest' AND (CONCAT(first_name, ' ', last_name) LIKE ? OR CONCAT(last_name, ' ', first_name) LIKE ?) ORDER BY last_name LIMIT 15", [$like, $like]);
+        if ($q === '') {
+            $rows = Db::all("SELECT * FROM users ORDER BY first_name, last_name LIMIT 1000");
+        } else {
+            $digits = preg_replace('/\D+/', '', $q);
+            $rows = [];
+            if (strlen($digits) >= 3) {
+                $norm = Phone::normalize($q);
+                $tail = substr($digits, str_starts_with($digits, '0') ? 1 : 0);
+                $rows = Db::all("SELECT * FROM users WHERE phone = ? OR phone LIKE ? LIMIT 15", [$norm, '%' . $tail . '%']);
+            }
+            if (!$rows) {
+                $like = '%' . $q . '%';
+                $rows = Db::all("SELECT * FROM users WHERE CONCAT(first_name, ' ', last_name) LIKE ? OR CONCAT(last_name, ' ', first_name) LIKE ? ORDER BY last_name LIMIT 15", [$like, $like]);
+            }
         }
         return array_map(fn($u) => Auth::publicUser($u) + ['debt_cents' => (int) Db::val("SELECT COALESCE(SUM(amount_cents),0) FROM debts WHERE user_id = ? AND status = 'open'", [$u['id']])], $rows);
     }

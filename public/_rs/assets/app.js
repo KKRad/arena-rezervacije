@@ -633,9 +633,16 @@ const ADMIN = {
   },
 
   async korisnici(v) {
-    v.innerHTML = '<div class="row"><div class="field"><label>Pretraga (telefon ili ime)</label><input id="uq" placeholder="066…"></div>' + (can('users.manage') ? '<button class="btn" id="unew">+ Novi profil</button><button class="btn accent" id="uquick">+ Nalog za gosta</button>' : '') + '</div><div id="ul"></div>';
+    v.innerHTML = '<div class="row"><div class="field"><label>Pretraga (telefon ili ime; prazno = svi, po abecedi)</label><input id="uq" placeholder="066…"></div>' + (can('users.manage') ? '<button class="btn" id="unew">+ Novi profil</button><button class="btn accent" id="uquick">+ Nalog za gosta</button>' : '') + '</div><div id="ul"></div>';
+    const ROLE_LABEL = { owner: 'vlasnik', manager: 'menadžer', staff: 'osoblje', guest: '' };
+    const load = async (q) => {
+      const list = await api('GET', 'users?q=' + encodeURIComponent(q)).catch(() => []);
+      $('#ul', v).innerHTML = '<ul class="list-plain">' + list.map((u) => '<li><a href="#korisnici" data-u="' + u.id + '">' + esc(u.first_name + ' ' + u.last_name) + '</a> · ' + esc(u.phone_pretty || '') + (ROLE_LABEL[u.role] ? ' <span class="tag">' + ROLE_LABEL[u.role] + '</span>' : '') + (u.has_account ? '' : ' <span class="tag">profil bez naloga</span>') + (u.debt_cents ? ' <span class="tag bad">dug ' + km(u.debt_cents) + '</span>' : '') + (u.blocked ? ' <span class="tag bad">blokiran</span>' : '') + '</li>').join('') + '</ul>';
+      $$('[data-u]', v).forEach((a) => (a.onclick = (ev) => { ev.preventDefault(); userCard(+a.dataset.u); }));
+    };
+    load('');
     let t;
-    $('#uq', v).oninput = (e) => { clearTimeout(t); t = setTimeout(async () => { const list = await api('GET', 'users?q=' + encodeURIComponent(e.target.value)).catch(() => []); $('#ul', v).innerHTML = '<ul class="list-plain">' + list.map((u) => '<li><a href="#korisnici" data-u="' + u.id + '">' + esc(u.first_name + ' ' + u.last_name) + '</a> · ' + esc(u.phone_pretty) + (u.has_account ? '' : ' <span class="tag">profil bez naloga</span>') + (u.debt_cents ? ' <span class="tag bad">dug ' + km(u.debt_cents) + '</span>' : '') + (u.blocked ? ' <span class="tag bad">blokiran</span>' : '') + '</li>').join('') + '</ul>'; $$('[data-u]', v).forEach((a) => (a.onclick = (ev) => { ev.preventDefault(); userCard(+a.dataset.u); })); }, 250); };
+    $('#uq', v).oninput = (e) => { clearTimeout(t); t = setTimeout(() => load(e.target.value), 250); };
     if ($('#unew', v)) $('#unew', v).onclick = () => modal('<h3>Novi profil</h3><p class="rs-small">Kada korisnik kasnije potvrdi isti telefon, nalog se povezuje s ovim profilom.</p><div class="row"><div class="field"><label>Ime *</label><input name="first_name"></div><div class="field"><label>Prezime</label><input name="last_name"></div></div><div class="field"><label>Telefon *</label><input name="phone"></div><div class="field"><label>Email</label><input name="email"></div><div id="e"></div><button class="btn primary" id="ok">Sačuvaj</button>', (box, close) => {
       $('#ok', box).onclick = async () => { try { const u = await api('POST', 'users', { first_name: val(box, 'first_name'), last_name: val(box, 'last_name'), phone: val(box, 'phone'), email: val(box, 'email') }); close(); userCard(u.id); } catch (e) { errBox($('#e', box), e); } };
     });

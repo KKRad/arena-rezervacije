@@ -43,11 +43,6 @@ h3 { font-size: 15px; margin: 12px 0 6px; }
 .field label { font-size: 13px; color: var(--muted); }
 .field input, .field select, .field textarea { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: #fff; width: 100%; }
 .field input[type=checkbox], .field input[type=radio], label input[type=checkbox] { width: auto; padding: 0; margin: 0 6px 0 0; vertical-align: -2px; }
-.pwrow { display: flex; gap: 6px; }
-.pwrow input { flex: 1 1 auto; }
-.pwrow .kb-btn { flex: 0 0 auto; padding: 8px 10px; }
-.kb-row { display: flex; gap: 4px; margin-bottom: 4px; flex-wrap: wrap; }
-.kb-k { flex: 1 1 auto; min-width: 28px; padding: 8px 0; border: 1px solid var(--line); border-radius: 6px; background: #fff; cursor: pointer; }
 .chip.busy:not(.on) { text-decoration: line-through; }
 .chip.busy.on { background: var(--bad); border-color: var(--bad); }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }

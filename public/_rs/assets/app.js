@@ -108,8 +108,8 @@ function renderCalendar(el, data, opts) {
       btn.className = 'blk' + (b.type === 'event' ? ' ev' : '') + (b.mine || (lc && lc.mine) ? ' mine' : '') + (b.state ? ' st-' + b.state : '') + (lc ? (lc.claimed ? ' trn-claimed' : ' trn-open') : '');
       btn.style.cssText = 'top:' + top + 'px;height:' + ht + 'px;background:' + b.color;
       const narrow = innerWidth < 760;
-      const l1 = narrow ? (b.short + ' ' + hm(b.start_at)) : b.label;
-      let l2 = narrow ? (b.who ? b.who.split(' ')[0] : (b.mine ? 'Vaše' : '')) : (hm(b.start_at) + '–' + hm(b.end_at) + (b.who ? ' · ' + b.who : '') + (b.sub ? ' · ' + b.sub : '') + (b.mine ? ' · Vaša rezervacija' : ''));
+      const l1 = narrow ? (b.short + ' ' + hm(b.start_at)) : (b.who || b.label);
+      let l2 = narrow ? (b.who ? b.who.split(' ')[0] : (b.mine ? 'Vaše' : '')) : (b.label + ' · ' + hm(b.start_at) + '–' + hm(b.end_at) + (b.sub ? ' · ' + b.sub : '') + (b.mine ? ' · Vaša rezervacija' : ''));
       if (lc) l2 = lc.claimed ? (lc.name ? lc.name + (lc.mine ? ' (ja)' : '') : 'Zauzeto') : (b.claimable ? 'Slobodno — prijavi se' : 'Trening');
       if (b.positions) btn.innerHTML = ''; else btn.innerHTML = '<span class="l1">' + esc(l1) + '</span>' + (ht > 2 * R ? '<span class="l2">' + esc(l2) + '</span>' : '') + (b.state && staffMode ? '<span class="badge" title="' + STATE[b.state][1] + '">' + STATE[b.state][0] + '</span>' : '');
       btn.title = b.label + ' ' + hm(b.start_at) + '–' + hm(b.end_at) + (lc ? ' · staza ' + lane : '');
@@ -311,7 +311,7 @@ function guestBooking(date, time, lane) {
 function staffBooking(pre) {
   const cats = [['recreation', 'Rekreacija / mjesečna'], ['training', 'Trening (član kluba)']];
   if (can('events.birthday')) cats.push(['birthday', 'Rođendan']);
-  if (can('events.manage')) cats.push(['match', 'Utakmica']);
+  if (can('events.manage')) { cats.push(['qualification', 'Kvalifikacije']); cats.push(['match', 'Utakmica']); }
   const preCat = pre.category || 'recreation';
   modal('<h3>Unos rezervacije</h3>' +
     '<div class="field"><label>Kategorija</label><select name="category">' + cats.map(([k, l]) => '<option value="' + k + '"' + (k === preCat ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div>' +

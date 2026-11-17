@@ -45,7 +45,7 @@ final class Reservations
         }
         if (!$staff && !$extending && !in_array($minutes, [60, 90, 120], true)) throw new AppError('Trajanje online rezervacije: 60, 90 ili 120 minuta.');
         if ($category === 'birthday' && $minutes < 60) throw new AppError('Rođendan traje najmanje 60 minuta.');
-        if (in_array($category, ['recreation', 'monthly', 'training', 'birthday'], true) && $minutes % 30 !== 0) throw new AppError('Trajanje mora biti u koracima od 30 minuta.');
+        if (in_array($category, ['recreation', 'monthly', 'training', 'birthday', 'qualification'], true) && $minutes % 30 !== 0) throw new AppError('Trajanje mora biti u koracima od 30 minuta.');
         return $end;
     }
 
@@ -66,7 +66,7 @@ final class Reservations
         if ($staffMode) {
             Perms::require($actor, 'res.write');
             $category = (string) ($in['category'] ?? 'recreation');
-            if (!isset(Cat::ALL[$category]) || in_array($category, ['tournament', 'qualification', 'monthly'], true)) {
+            if (!isset(Cat::ALL[$category]) || in_array($category, ['tournament', 'monthly'], true)) {
                 if ($category !== 'monthly') throw new AppError('Neispravna kategorija.');
                 $category = 'recreation';
             }

@@ -228,6 +228,7 @@ final class Api
         $out = ['start' => $start, 'end' => $end, 'lanes' => $lanes, 'category' => $cat, 'free_lanes' => Availability::freeLanes($start, $end)];
         if ($cat === 'training') { $out['training'] = true; if ($isStaff) $out['club_amount_cents'] = Pricing::training(count($lanes), $min, $pv); return $out; }
         if ($cat === 'birthday') { $out['cash_total'] = Pricing::laneCash($min, $pv) * count($lanes); return $out; }
+        if ($cat === 'qualification') return $out;
         $c = Coverage::compute($user ? (int) $user['id'] : null, 'recreation', $start, $end, count($lanes), $pv);
         unset($c['pass']);
         return $out + $c + ['debt_cents' => $user ? (int) Db::val("SELECT COALESCE(SUM(amount_cents),0) FROM debts WHERE user_id = ? AND status = 'open'", [$user['id']]) : 0];

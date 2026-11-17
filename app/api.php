@@ -86,7 +86,11 @@ final class Api
                 $pass = (string) ($in['password'] ?? '');
                 Auth::validatePassword($pass);
                 $u = Auth::findOrCreateProfile($in, $a);
-                Db::update('users', ['password_hash' => password_hash($pass, PASSWORD_DEFAULT), 'updated_utc' => Clock::nowUtc()], 'id = ?', [$u['id']]);
+                Db::update('users', [
+                    'password_hash' => password_hash($pass, PASSWORD_DEFAULT),
+                    'email_verified_utc' => $u['email_verified_utc'] ?? Clock::nowUtc(),
+                    'updated_utc' => Clock::nowUtc(),
+                ], 'id = ?', [$u['id']]);
                 Audit::log('user.account_created_by_staff', 'user', $u['id']);
                 return $this->userCard((int) $u['id']);
             case 'POST users/:id/update':

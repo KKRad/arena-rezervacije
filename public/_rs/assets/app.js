@@ -844,7 +844,7 @@ addEventListener('resize', setTop);
   if (S.me) { $('#rs-nav-account').textContent = 'Moj nalog'; if (S.staff) $('#rs-nav-admin').hidden = false; }
   const root = $('#app');
   try {
-    if (page === 'public') { root.innerHTML = '<h1>Kalendar staza</h1><p class="rs-muted rs-small">' + (S.me ? 'Kliknite na slobodan termin za rezervaciju. Online rezervacije: 10:00–23:00, početak na puni sat.' : 'Prikaz zauzetosti svih šest staza. Za rezervaciju se <a href="/nalog/">prijavite</a>.') + '</p><div id="calroot"></div>'; await calendarView($('#calroot'), S.me ? 'user' : 'public'); }
+    if (page === 'public') { root.innerHTML = '<h1>Kalendar staza</h1><p class="rs-muted rs-small">' + (S.staff ? 'Kliknite na termin za detalje/izmjenu, ili na slobodan za novu rezervaciju.' : S.me ? 'Kliknite na slobodan termin za rezervaciju. Online rezervacije: 10:00–23:00, početak na puni sat.' : 'Prikaz zauzetosti svih šest staza. Za rezervaciju se <a href="/nalog/">prijavite</a>.') + '</p><div id="calroot"></div>'; await calendarView($('#calroot'), S.staff ? 'staff' : S.me ? 'user' : 'public'); }
     else if (page === 'account') await accountPage(root);
     else if (page === 'admin') await adminPage(root);
   } catch (e) { errBox(root, e); }

@@ -81,6 +81,14 @@ final class Api
             case 'GET users': return $this->searchUsers((string) ($q['q'] ?? ''));
             case 'GET users/:id': $this->staff('res.read'); return $this->userCard($id);
             case 'POST users': $a = $this->staff('res.write'); return Auth::publicUser(Auth::findOrCreateProfile($in, $a));
+            case 'POST users/quick-account':
+                $a = $this->staff('users.manage');
+                $pass = (string) ($in['password'] ?? '');
+                Auth::validatePassword($pass);
+                $u = Auth::findOrCreateProfile($in, $a);
+                Db::update('users', ['password_hash' => password_hash($pass, PASSWORD_DEFAULT), 'updated_utc' => Clock::nowUtc()], 'id = ?', [$u['id']]);
+                Audit::log('user.account_created_by_staff', 'user', $u['id']);
+                return $this->userCard((int) $u['id']);
             case 'POST users/:id/update':
                 $this->staff('users.manage');
                 $set = ['first_name' => str_req($in, 'first_name', 80), 'last_name' => (string) ($in['last_name'] ?? ''), 'email' => str_opt($in, 'email', 190), 'updated_utc' => Clock::nowUtc()];

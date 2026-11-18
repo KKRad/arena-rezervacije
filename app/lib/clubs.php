@@ -17,7 +17,8 @@ final class Clubs
         $email = str_opt($in, 'email', 190);
         if ($email && !filter_var($email, FILTER_VALIDATE_EMAIL)) throw new AppError('Neispravan email kluba.');
         $row = ['name' => str_req($in, 'name', 120), 'short' => str_req($in, 'short', 20), 'email' => $email, 'match_price_mode' => $mode,
-            'match_fixed_cents' => Money::parse((string) ($in['match_fixed'] ?? '0')), 'match_lane_hour_cents' => Money::parse((string) ($in['match_lane_hour'] ?? '10'))];
+            'match_fixed_cents' => Money::parse((string) ($in['match_fixed'] ?? '0')), 'match_lane_hour_cents' => Money::parse((string) ($in['match_lane_hour'] ?? '10')),
+            'free_training' => empty($in['free_training']) ? 0 : 1];
         if (!empty($in['id'])) {
             Db::update('clubs', $row, 'id = ?', [(int) $in['id']]);
             Audit::log('club.updated', 'club', (int) $in['id'], $row);

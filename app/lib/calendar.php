@@ -30,7 +30,7 @@ final class Calendar
                 'end_at' => $r['released_at'] && !$staff ? $r['released_at'] : $r['end_at'], 'lanes' => $lanesBy[$r['id']] ?? [], 'label' => Cat::label($cat), 'short' => self::short($cat), 'mine' => $mine];
             if ($r['released_at'] && !$staff && $r['released_at'] <= $r['start_at']) continue;
             if (Cat::isMatch($cat)) { $b['label'] = $r['match_home'] . ' – ' . $r['match_guest']; $b['sub'] = $r['match_league']; $b['short'] = 'UT'; }
-            elseif ($cat === 'training' && $r['club_short']) {
+            elseif ($cat === 'training' && $r['club_short'] && !$r['user_id']) {
                 $b['label'] = 'Trening ' . $r['club_short'];
                 $b['club_id'] = (int) $r['club_id'];
                 $canClaim = $viewer && !empty($viewer['club_id']) && (int) $viewer['club_id'] === (int) $r['club_id'] && $r['status'] === 'active' && $r['end_at'] > $now;

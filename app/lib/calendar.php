@@ -42,7 +42,7 @@ final class Calendar
                 $b['claimable'] = $canClaim;
             }
             if ($staff || $mine) {
-                $b['who'] = trim(($r['first_name'] ?? '') . ' ' . ($r['last_name'] ?? ''));
+                $b['who'] = $r['guest_label'] ?: trim(($r['first_name'] ?? '') . ' ' . ($r['last_name'] ?? ''));
                 $b['state'] = self::state($r);
                 $b['status'] = $r['status'];
             }

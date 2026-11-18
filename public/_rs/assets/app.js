@@ -316,7 +316,7 @@ function staffBooking(pre) {
   modal('<h3>Unos rezervacije</h3>' +
     '<div class="field"><label>Kategorija</label><select name="category">' + cats.map(([k, l]) => '<option value="' + k + '"' + (k === preCat ? ' selected' : '') + '>' + l + '</option>').join('') + '</select></div>' +
     '<div id="guestbox"><div class="field"><label>Gost — telefon ili ime (pretraga postojećih)</label><input name="q" autocomplete="off" placeholder="npr. 066 123 456"></div><div id="found"></div>' +
-    '<div class="row"><div class="field"><label>Ime *</label><input name="first_name"></div><div class="field"><label>Prezime</label><input name="last_name"></div><div class="field"><label>Telefon *</label><input name="phone" inputmode="tel"></div></div><input type="hidden" name="user_id"></div>' +
+    '<div class="row"><div class="field"><label>Ime *</label><input name="first_name"></div><div class="field"><label>Prezime</label><input name="last_name"></div><div class="field"><label>Telefon (prazno = samo ime, bez naloga)</label><input name="phone" inputmode="tel"></div></div><input type="hidden" name="user_id"></div>' +
     '<div id="matchbox" hidden><div class="field"><label>Klub koji se obračunava</label><select name="club_id"></select></div><div class="row"><div class="field"><label>Domaćin *</label><input name="match_home"></div><div class="field"><label>Gost *</label><input name="match_guest"></div></div><div class="field"><label>Takmičenje / liga</label><input name="match_league"></div></div>' +
     '<div class="row"><div class="field"><label>Datum</label><input type="date" name="date" value="' + pre.date + '"></div><div class="field"><label>Početak</label><input type="time" step="900" name="time" value="' + pre.time + '"></div>' +
     '<div class="field"><label>Trajanje (min)</label><input type="number" name="minutes" min="30" step="30" value="60"></div></div>' +
@@ -343,7 +343,9 @@ function staffBooking(pre) {
       const b = { as_staff: true, start: val(box, 'date') + ' ' + val(box, 'time'), minutes: +val(box, 'minutes'), notes: val(box, 'notes') };
       if (isMatch()) { const club = clubs.find((c) => +c.id === +val(box, 'club_id')); return { ...b, category: club ? club.match_category : 'match_other', club_id: +val(box, 'club_id'), match_home: val(box, 'match_home'), match_guest: val(box, 'match_guest'), match_league: val(box, 'match_league') }; }
       b.category = val(box, 'category'); b.lanes = chosenLanes(box);
-      if (val(box, 'user_id')) b.user_id = +val(box, 'user_id'); else b.guest = { first_name: val(box, 'first_name'), last_name: val(box, 'last_name'), phone: val(box, 'phone') };
+      if (val(box, 'user_id')) b.user_id = +val(box, 'user_id');
+      else if (val(box, 'phone')) b.guest = { first_name: val(box, 'first_name'), last_name: val(box, 'last_name'), phone: val(box, 'phone') };
+      else b.guest_label = (val(box, 'first_name') + ' ' + val(box, 'last_name')).trim();
       return b;
     };
     const quote = async () => {
@@ -371,7 +373,7 @@ async function openReservation(id) {
   const st = r.status === 'cancelled' ? 'cancelled' : r.attendance === 'no_show' ? 'no_show' : r.processed ? 'done' : r.attendance === 'arrived' ? 'arrived' : 'pending';
   let h = '<h3><span class="tag" style="background:' + r.color + ';color:#fff">' + esc(r.category_label) + '</span> #' + r.id + '</h3>';
   h += '<div class="kv"><div>Termin</div><div>' + hDate(r.start_at) + ' ' + hm(r.start_at) + '–' + hm(r.end_at) + '</div><div>Staze</div><div>' + r.lanes.join(', ') + '</div>';
-  if (r.user) h += '<div>Gost</div><div>' + esc(r.user.name) + (staff ? '<br><a href="tel:' + esc(r.user.phone) + '">' + esc(r.user.phone) + '</a>' + (r.user.has_account ? '' : ' <span class="tag">bez naloga</span>') : '') + '</div>';
+  if (r.user) h += '<div>Gost</div><div>' + esc(r.user.name) + (staff && r.user.phone ? '<br><a href="tel:' + esc(r.user.phone) + '">' + esc(r.user.phone) + '</a>' + (r.user.has_account ? '' : ' <span class="tag">bez naloga</span>') : (staff && !r.user.phone ? ' <span class="tag">bez telefona/naloga</span>' : '')) + '</div>';
   if (r.club) h += '<div>Klub</div><div>' + esc(r.club.name) + '</div>';
   if (r.match) h += '<div>Utakmica</div><div>' + esc(r.match.home) + ' – ' + esc(r.match.guest) + (r.match.league ? '<br>' + esc(r.match.league) : '') + '</div>';
   h += '<div>Rezervacija</div><div>' + (r.status === 'active' ? '<span class="tag ok">aktivna</span>' : '<span class="tag bad">otkazana' + (r.cancel_kind === 'arena' ? ' (Arena)' : r.cancel_kind === 'guest_late' ? ' (kasno)' : '') + '</span>' + (r.cancel_reason ? ' ' + esc(r.cancel_reason) : '')) + '</div>';

@@ -60,7 +60,7 @@ final class Reservations
         $start = T::parseLocal((string) ($in['start'] ?? ''));
         $minutes = isset($in['minutes']) && $in['minutes'] !== '' ? int_req($in, 'minutes') : 0;
         $want = isset($in['lanes']) && is_array($in['lanes']) && $in['lanes'] ? $in['lanes'] : (int) ($in['lane_count'] ?? 1);
-        $clubId = null; $user = null; $category = 'recreation';
+        $clubId = null; $user = null; $category = 'recreation'; $guestLabel = null;
         $match = ['match_home' => null, 'match_guest' => null, 'match_league' => null];
 
         if ($staffMode) {
@@ -84,9 +84,13 @@ final class Reservations
             }
             if (!Cat::isMatch($category)) {
                 if (!empty($in['user_id'])) $user = Auth::userById((int) $in['user_id']);
-                elseif (!empty($in['guest'])) $user = Auth::findOrCreateProfile((array) $in['guest'], $actor);
-                if (!$user) throw new AppError('Unesite gosta (ime i telefon).');
-                if ($category === 'training') {
+                elseif (!empty($in['guest']) && !empty($in['guest']['phone'])) $user = Auth::findOrCreateProfile((array) $in['guest'], $actor);
+                if (!$user && $category === 'training') throw new AppError('Treninzi su samo za članove klubova — unesite gosta (ime i telefon).');
+                if (!$user) {
+                    $guestLabel = str_opt($in, 'guest_label', 160) ?? (!empty($in['guest']['first_name']) ? trim((string) $in['guest']['first_name'] . ' ' . (string) ($in['guest']['last_name'] ?? '')) : null);
+                    if (!$guestLabel) throw new AppError('Unesite gosta (ime i telefon), ili bar ime ako nema telefon.');
+                }
+                if ($user && $category === 'training') {
                     if (!$user['club_id']) throw new AppError('Treninzi su samo za članove klubova.');
                     $clubId = (int) $user['club_id'];
                 }
@@ -100,7 +104,7 @@ final class Reservations
         $end = self::validateTime($start, $minutes, $category, $staffMode);
         $pv = Pricing::current();
 
-        $id = Db::tx(function () use ($actor, $user, $category, $clubId, $start, $end, $minutes, $want, $match, $in, $pv, $staffMode) {
+        $id = Db::tx(function () use ($actor, $user, $category, $clubId, $start, $end, $minutes, $want, $match, $in, $pv, $staffMode, $guestLabel) {
             Db::lockDay(T::day($start));
             $lanes = Availability::pick($start, $end, $want);
             $clubAmount = null;
@@ -108,7 +112,7 @@ final class Reservations
             if (Cat::isMatch($category)) $clubAmount = Pricing::match(Db::one('SELECT * FROM clubs WHERE id = ?', [$clubId]), count($lanes), $minutes);
             $id = Db::insert('reservations', array_merge([
                 'user_id' => $user['id'] ?? null, 'category' => $category, 'club_id' => $clubId, 'start_at' => $start, 'end_at' => $end,
-                'source' => $staffMode ? 'staff' : 'online', 'notes' => str_opt($in, 'notes', 1000), 'price_version_id' => $pv['id'],
+                'source' => $staffMode ? 'staff' : 'online', 'notes' => str_opt($in, 'notes', 1000), 'guest_label' => $guestLabel, 'price_version_id' => $pv['id'],
                 'club_amount_cents' => $clubAmount, 'created_by' => $actor['id'], 'created_utc' => Clock::nowUtc(),
             ], $match));
             foreach ($lanes as $l) Db::insert('reservation_lanes', ['reservation_id' => $id, 'lane_id' => $l]);
@@ -436,7 +440,7 @@ final class Reservations
             'attendance' => $r['attendance'], 'processed' => (bool) $r['processed_utc'], 'released_at' => $r['released_at'], 'late_change' => (bool) $r['late_change'],
             'source' => $r['source'], 'notes' => $r['notes'], 'club' => $club, 'series_id' => $r['series_id'] ? (int) $r['series_id'] : null,
             'match' => Cat::isMatch($r['category']) ? ['home' => $r['match_home'], 'guest' => $r['match_guest'], 'league' => $r['match_league']] : null,
-            'user' => $u ? ['id' => (int) $u['id'], 'name' => trim($u['first_name'] . ' ' . $u['last_name']), 'phone' => Phone::pretty($u['phone']), 'blocked' => (bool) $u['blocked_utc'], 'has_account' => (bool) $u['password_hash']] : null,
+            'user' => $u ? ['id' => (int) $u['id'], 'name' => trim($u['first_name'] . ' ' . $u['last_name']), 'phone' => Phone::pretty($u['phone']), 'blocked' => (bool) $u['blocked_utc'], 'has_account' => (bool) $u['password_hash']] : ($r['guest_label'] ? ['id' => null, 'name' => $r['guest_label'], 'phone' => null, 'blocked' => false, 'has_account' => false] : null),
         ];
         $isOwnClubMember = !$staff && Cat::isClub($r['category']);
         if (Cat::isPersonal($r['category'])) {

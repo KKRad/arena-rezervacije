@@ -21,7 +21,8 @@ const toMin = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + 
 const fromMin = (m) => pad(Math.floor(m / 60)) + ':' + pad(m % 60);
 const STATE = { pending: ['⏳', 'Čeka'], arrived: ['●', 'Došao'], done: ['✓', 'Zaključeno'], no_show: ['✕', 'Nije došao'], cancelled: ['⊘', 'Otkazano'] };
 
-const S = { me: null, perms: [], staff: false, club: null, date: null, view: 'day', showCancelled: false, cal: null };
+const S = { me: null, perms: [], staff: false, club: null, date: null, view: 'day', showCancelled: false, cal: null, installPrompt: null };
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; S.reloadAdmin && S.reloadAdmin(); });
 const can = (p) => S.me && (S.me.role === 'owner' || S.perms.includes(p));
 
 async function api(method, path, body) {
@@ -520,11 +521,19 @@ async function accountPage(root) {
       '<h3>Stalni termini</h3>' + (o.club.series.length ? '<ul class="list-plain">' + o.club.series.map((s) => '<li>' + WD[s.weekday] + ' ' + s.start_time + ' · ' + hrs(s.minutes) + ' · ' + s.lane_count + ' staza · <span class="tag ' + (s.status === 'approved' ? 'ok' : 'warn') + '">' + (s.status === 'approved' ? 'odobren' : 'čeka odobrenje') + '</span></li>').join('') + '</ul>' : '') +
       '<details><summary>Zahtjev za stalni termin</summary><div class="row"><div class="field"><label>Dan</label><select name="weekday">' + [1, 2, 3, 4, 5, 6, 7].map((d) => '<option value="' + d + '">' + WD[d] + '</option>').join('') + '</select></div><div class="field"><label>Početak</label><input type="time" step="3600" name="start_time" value="19:00"></div><div class="field"><label>Trajanje (min)</label><input type="number" name="minutes" value="60" step="30"></div><div class="field"><label>Broj staza</label><input type="number" name="lane_count" value="1" min="1" max="6"></div><div class="field"><label>Od datuma</label><input type="date" name="valid_from" value="' + addDays(new Date().toISOString().slice(0, 10), 1) + '"></div></div><div id="se"></div><button class="btn" id="sreq">Pošalji zahtjev</button><p class="rs-small rs-muted">Zahtjev čeka odobrenje i ne čuva termin dok nije odobren.</p></details></div>';
   }
+  const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+  const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  if (!standalone) {
+    h += '<h2>Aplikacija</h2><div class="card" id="install-card">' + (S.installPrompt ? '<p class="rs-small">Instalirajte za brži pristup sa početnog ekrana.</p><button class="btn accent" id="install-btn">Instaliraj aplikaciju</button>'
+      : isIOS ? '<p class="rs-small">Na iPhone-u: dodirnite <b>Podijeli</b> (ikonica sa strelicom u dnu ekrana u Safariju) pa <b>„Dodaj na Početni ekran“</b>.</p>'
+      : '<p class="rs-small">Otvorite meni preglednika (⋮ gore desno) pa izaberite <b>„Instaliraj aplikaciju“</b> ili <b>„Dodaj na početni ekran“</b>.</p>') + '</div>';
+  }
   h += '<h2>Podaci</h2><div class="card"><div class="kv"><div>Telefon</div><div>' + esc(u.phone_pretty) + '</div><div>Email</div><div>' + esc(u.email || '') + '</div></div><button class="btn" id="logout">Odjava</button></div>';
   root.innerHTML = h;
   $$('[data-mr]', root).forEach((b) => (b.onclick = async () => { try { await api('POST', 'me/monthly-request', { kind: b.dataset.mr }); toast('Zahtjev poslan'); accountPage(root); } catch (e) { toast(e.message); } }));
   $$('[data-res]', root).forEach((b) => (b.onclick = () => openReservation(+b.dataset.res)));
   if ($('#sreq', root)) $('#sreq', root).onclick = async () => { try { await api('POST', 'me/series-request', { weekday: +val(root, 'weekday'), start_time: val(root, 'start_time'), minutes: +val(root, 'minutes'), lane_count: +val(root, 'lane_count'), valid_from: val(root, 'valid_from') }); toast('Zahtjev poslan na odobrenje'); accountPage(root); } catch (e) { errBox($('#se', root), e); } };
+  if ($('#install-btn', root)) $('#install-btn', root).onclick = async () => { if (!S.installPrompt) return; S.installPrompt.prompt(); await S.installPrompt.userChoice; S.installPrompt = null; accountPage(root); };
   $('#logout', root).onclick = async () => { await api('POST', 'auth/logout', {}); location.href = '/nalog/'; };
   S.reloadAdmin = () => accountPage(root);
 }

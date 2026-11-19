@@ -32,7 +32,7 @@ final class Reservations
         if (T::day(T::addMin($end, -1)) !== $day) throw new AppError('Termin mora završiti istog dana.');
         $hm = T::hm($start);
         if (!preg_match('/:(00|15|30|45)$/', $hm)) throw new AppError('Početak mora biti na 15 minuta.');
-        $fullHour = !Cat::isMatch($category);
+        $fullHour = !Cat::isMatch($category) && $category !== 'training';
         if ($fullHour && !$extending && substr($hm, 3) !== '00') throw new AppError('Standardne rezervacije počinju na puni sat.');
         if ($minutes <= 0 || $minutes % 15 !== 0) throw new AppError('Neispravno trajanje.');
         $min = $staff ? self::CAL_START : self::OPEN;

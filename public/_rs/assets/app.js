@@ -331,10 +331,12 @@ function staffBooking(pre) {
     const clubs = await api('GET', 'clubs').catch(() => []);
     $('[name=club_id]', box).innerHTML = clubs.map((c) => '<option value="' + c.id + '">' + esc(c.name) + '</option>').join('');
     const isMatch = () => val(box, 'category') === 'match';
+    const fillHome = () => { const c = clubs.find((x) => +x.id === +val(box, 'club_id')); if (c) $('[name=match_home]', box).value = c.name; };
+    $('[name=club_id]', box).onchange = fillHome;
     const sync = () => {
       $('#matchbox', box).hidden = !isMatch(); $('#guestbox', box).hidden = isMatch(); $('#lanesbox', box).hidden = isMatch();
       $('#fixedbox', box).hidden = val(box, 'category') !== 'training';
-      if (isMatch()) $('[name=minutes]', box).value = 150;
+      if (isMatch()) { $('[name=minutes]', box).value = 150; fillHome(); }
       else if (val(box, 'category') === 'birthday' && +val(box, 'minutes') < 60) $('[name=minutes]', box).value = 60;
       quote();
     };

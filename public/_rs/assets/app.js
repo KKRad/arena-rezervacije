@@ -87,9 +87,13 @@ function renderCalendar(el, data, opts) {
   for (let m = START; m < END; m += 60) h += '<div class="cal-time" style="top:' + ((m - START) / 15) * R + 'px">' + fromMin(m) + '</div>';
   h += '</div>';
   const openTop = ((toMin(data.open) - START) / 15) * R;
+  const wd = dateObj(data.date).getDay();
+  const trainTop = ((toMin('16:00') - START) / 15) * R, trainH = ((toMin('21:00') - toMin('16:00')) / 15) * R;
+  const showTrainBand = wd === 2 || wd === 4;
   for (const l of data.lanes) {
     h += '<div class="cal-col" data-lane="' + l.id + '" style="height:' + H + 'px">';
     if (!staffMode) h += '<div class="cal-closed" style="top:0;height:' + openTop + 'px"></div>';
+    if (showTrainBand) h += '<div class="cal-training" style="top:' + trainTop + 'px;height:' + trainH + 'px" title="Utorkom i četvrtkom 16-21h — rezervisano za treninge klubova"></div>';
     for (let m = START; m < END; m += 15) h += '<div class="cal-line' + (m % 60 === 0 ? ' hour' : '') + '" style="top:' + ((m - START) / 15) * R + 'px"></div>';
     h += '</div>';
   }

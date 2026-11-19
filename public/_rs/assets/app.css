@@ -81,6 +81,7 @@ table.t td.num, table.t th.num { text-align: right; white-space: nowrap; }
 .cal-line { position: absolute; left: 0; right: 0; border-top: 1px solid rgba(13,27,51,.08); pointer-events: none; }
 .cal-line.hour { border-top-color: rgba(13,27,51,.18); }
 .cal-closed { position: absolute; left: 0; right: 0; background: repeating-linear-gradient(135deg, rgba(13,27,51,.05) 0 6px, transparent 6px 12px); pointer-events: none; }
+.cal-training { position: absolute; left: 0; right: 0; background: repeating-linear-gradient(135deg, rgba(100,181,246,.35) 0 6px, rgba(100,181,246,.12) 6px 12px); pointer-events: none; }
 .cal-now { position: absolute; left: 0; right: 0; border-top: 2px solid var(--bad); z-index: 3; pointer-events: none; }
 .cal-hover { position: absolute; left: 2px; right: 2px; border: 2px dashed var(--orange); border-radius: 6px; pointer-events: none; z-index: 2; }
 .blk { position: absolute; left: 2px; right: 2px; border-radius: 6px; color: #fff; font-size: 10px; line-height: 1.15; padding: 2px 3px; overflow: hidden; z-index: 2; box-shadow: 0 1px 0 rgba(0,0,0,.15); cursor: pointer; border: 0; text-align: left; }

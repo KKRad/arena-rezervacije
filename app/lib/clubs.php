@@ -83,7 +83,8 @@ final class Series
         Perms::require($actor, 'clubs.manage');
         $club = (int) ($in['club_id'] ?? 0);
         if (!Db::val('SELECT id FROM clubs WHERE id = ?', [$club])) throw new AppError('Izaberite klub.');
-        $row = self::validate($in) + ['club_id' => $club, 'requested_by' => null, 'status' => 'pending', 'created_utc' => Clock::nowUtc()];
+        $requestedBy = !empty($in['user_id']) ? (int) $in['user_id'] : null;
+        $row = self::validate($in) + ['club_id' => $club, 'requested_by' => $requestedBy, 'status' => 'pending', 'created_utc' => Clock::nowUtc()];
         $id = Db::insert('recurring_series', $row);
         Audit::log('series.created', 'series', $id, $row);
         return self::get($id);

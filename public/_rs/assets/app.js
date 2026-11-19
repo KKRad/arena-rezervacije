@@ -370,7 +370,7 @@ function staffBooking(pre) {
           const u = val(box, 'user_id') ? await api('GET', 'users/' + val(box, 'user_id')) : null;
           if (!u || !u.user.club_id) throw Object.assign(new Error('Gost mora biti član kluba za stalni termin.'), { data: {} });
           const d = val(box, 'date'); const wd = ((new Date(d + 'T12:00:00').getDay() + 6) % 7) + 1;
-          await api('POST', 'series', { club_id: u.user.club_id, weekday: wd, start_time: val(box, 'time'), minutes: +val(box, 'minutes'), lane_count: chosenLanes(box).length, valid_from: d, note: val(box, 'notes') });
+          await api('POST', 'series', { club_id: u.user.club_id, user_id: u.user.id, weekday: wd, start_time: val(box, 'time'), minutes: +val(box, 'minutes'), lane_count: chosenLanes(box).length, valid_from: d, note: val(box, 'notes') });
           close(); toast('Zahtjev za stalni termin poslan na odobrenje.'); S.reloadCal && S.reloadCal();
         } catch (e) { errBox($('#e', box), e); $('#ok', box).disabled = false; }
         return;

@@ -646,7 +646,7 @@ const ADMIN = {
     const ROLE_LABEL = { owner: 'vlasnik', manager: 'menadžer', staff: 'osoblje', guest: '' };
     const load = async (q) => {
       const list = await api('GET', 'users?q=' + encodeURIComponent(q)).catch(() => []);
-      $('#ul', v).innerHTML = '<ul class="list-plain">' + list.map((u) => '<li><a href="#korisnici" data-u="' + u.id + '">' + esc(u.first_name + ' ' + u.last_name) + '</a> · ' + esc(u.phone_pretty || '') + (ROLE_LABEL[u.role] ? ' <span class="tag">' + ROLE_LABEL[u.role] + '</span>' : '') + (u.has_account ? '' : ' <span class="tag">profil bez naloga</span>') + (u.debt_cents ? ' <span class="tag bad">dug ' + km(u.debt_cents) + '</span>' : '') + (u.blocked ? ' <span class="tag bad">blokiran</span>' : '') + '</li>').join('') + '</ul>';
+      $('#ul', v).innerHTML = '<ul class="list-plain">' + list.map((u) => '<li><a href="#korisnici" data-u="' + u.id + '">' + esc(u.first_name + ' ' + u.last_name) + '</a> · ' + esc(u.phone_pretty || '') + (ROLE_LABEL[u.role] ? ' <span class="tag">' + ROLE_LABEL[u.role] + '</span>' : '') + (u.has_account ? '' : ' <span class="tag">profil bez naloga</span>') + (u.debt_cents ? ' <span class="tag bad">dug ' + km(u.debt_cents) + '</span>' : '') + (u.blocked ? ' <span class="tag bad">blokiran</span>' : '') + (u.club_name ? ' <span class="tag" style="float:right">' + esc(u.club_name) + '</span>' : '') + '</li>').join('') + '</ul>';
       $$('[data-u]', v).forEach((a) => (a.onclick = (ev) => { ev.preventDefault(); userCard(+a.dataset.u); }));
     };
     load('');

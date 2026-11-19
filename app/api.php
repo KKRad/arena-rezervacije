@@ -306,7 +306,8 @@ final class Api
                 $rows = Db::all("SELECT * FROM users WHERE CONCAT(first_name, ' ', last_name) LIKE ? OR CONCAT(last_name, ' ', first_name) LIKE ? ORDER BY last_name LIMIT 15", [$like, $like]);
             }
         }
-        return array_map(fn($u) => Auth::publicUser($u) + ['debt_cents' => (int) Db::val("SELECT COALESCE(SUM(amount_cents),0) FROM debts WHERE user_id = ? AND status = 'open'", [$u['id']])], $rows);
+        $clubs = array_column(Db::all('SELECT id, name FROM clubs'), 'name', 'id');
+        return array_map(fn($u) => Auth::publicUser($u) + ['club_name' => $u['club_id'] ? ($clubs[$u['club_id']] ?? null) : null, 'debt_cents' => (int) Db::val("SELECT COALESCE(SUM(amount_cents),0) FROM debts WHERE user_id = ? AND status = 'open'", [$u['id']])], $rows);
     }
 
     private function requests(): array

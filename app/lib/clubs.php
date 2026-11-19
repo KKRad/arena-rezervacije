@@ -47,7 +47,7 @@ final class Series
         $wd = int_req($in, 'weekday');
         if ($wd < 1 || $wd > 7) throw new AppError('Neispravan dan u sedmici.');
         $st = (string) ($in['start_time'] ?? '');
-        if (!preg_match('/^(0[8-9]|1\d|2[0-2]):00$/', $st)) throw new AppError('Početak stalnog termina mora biti na puni sat (08:00–22:00).');
+        if (!preg_match('/^(0[8-9]|1\d|2[0-2]):(00|15|30|45)$/', $st)) throw new AppError('Početak stalnog termina mora biti u koracima od 15 minuta (08:00–22:45).');
         $min = int_req($in, 'minutes');
         if ($min < 30 || $min % 30 !== 0) throw new AppError('Trajanje u koracima od 30 minuta.');
         if (T::hm(T::addMin('2000-01-03 ' . $st . ':00', $min)) > '23:00' || $min > 15 * 60) throw new AppError('Stalni termin mora završiti do 23:00.');

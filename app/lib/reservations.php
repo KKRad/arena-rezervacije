@@ -46,6 +46,10 @@ final class Reservations
         if (!$staff && !$extending && !in_array($minutes, [60, 90, 120], true)) throw new AppError('Trajanje online rezervacije: 60, 90 ili 120 minuta.');
         if ($category === 'birthday' && $minutes < 60) throw new AppError('Rođendan traje najmanje 60 minuta.');
         if (in_array($category, ['recreation', 'monthly', 'training', 'birthday', 'qualification'], true) && $minutes % 30 !== 0) throw new AppError('Trajanje mora biti u koracima od 30 minuta.');
+        if (!Cat::isClub($category) && in_array(T::weekday($day), [2, 4], true)) {
+            $winStart = $day . ' 16:00:00'; $winEnd = $day . ' 21:00:00';
+            if ($start < $winEnd && $end > $winStart) throw new AppError('Utorkom i četvrtkom od 16 do 21h kuglana je rezervisana za treninge klubova.');
+        }
         return $end;
     }
 

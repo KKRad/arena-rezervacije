@@ -316,7 +316,7 @@ final class Cat
         'match_zrinski' => ['Utakmica KK Zrinski', '#00838f'],
         'match_other' => ['Utakmica', '#5d4037'],
         'recreation' => ['Rekreacija', '#ef6c00'],
-        'birthday' => ['Rođendan', '#d81b60'],
+        'birthday' => ['Rođendan', '#e91e63'],
         'tournament' => ['Turnir', '#283593'],
         'qualification' => ['Kvalifikacije', '#827717'],
     ];

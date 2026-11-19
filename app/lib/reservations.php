@@ -9,6 +9,15 @@ final class Reservations
     public const LATE_NO_SHOW_MIN = 10;
     public const TIMELY_CANCEL_MIN = 120;
 
+    /** Trening se ne naplaćuje klubu dok traje sezonsko besplatno razdoblje (postavka training_free_until)
+     * ili dok je klub trajno označen kao besplatan (clubs.free_training) — broj treninga se i dalje bilježi. */
+    private static function trainingFree(string $start, ?int $clubId): bool
+    {
+        if ($clubId && Db::val('SELECT free_training FROM clubs WHERE id = ?', [$clubId])) return true;
+        $until = Settings::get('training_free_until');
+        return $until !== null && T::day($start) <= $until;
+    }
+
     public static function get(int $id): array
     {
         $r = Db::one('SELECT * FROM reservations WHERE id = ?', [$id]);
@@ -112,7 +121,7 @@ final class Reservations
             Db::lockDay(T::day($start));
             $lanes = Availability::pick($start, $end, $want);
             $clubAmount = null;
-            if ($category === 'training') $clubAmount = Db::val('SELECT free_training FROM clubs WHERE id = ?', [$clubId]) ? 0 : Pricing::training(count($lanes), $minutes, $pv);
+            if ($category === 'training') $clubAmount = self::trainingFree($start, $clubId) ? 0 : Pricing::training(count($lanes), $minutes, $pv);
             if (Cat::isMatch($category)) $clubAmount = Pricing::match(Db::one('SELECT * FROM clubs WHERE id = ?', [$clubId]), count($lanes), $minutes);
             $id = Db::insert('reservations', array_merge([
                 'user_id' => $user['id'] ?? null, 'category' => $category, 'club_id' => $clubId, 'start_at' => $start, 'end_at' => $end,
@@ -174,7 +183,7 @@ final class Reservations
             $late = !$staff && T::minutes(Clock::nowLocal(), $r['start_at']) < self::TIMELY_CANCEL_MIN ? 1 : (int) $r['late_change'];
             $pv = Pricing::version((int) $r['price_version_id']);
             $clubAmount = $r['club_amount_cents'];
-            if ($r['category'] === 'training') $clubAmount = Db::val('SELECT free_training FROM clubs WHERE id = ?', [$r['club_id']]) ? 0 : Pricing::training(count($lanes), $minutes, $pv);
+            if ($r['category'] === 'training') $clubAmount = self::trainingFree($start, $r['club_id']) ? 0 : Pricing::training(count($lanes), $minutes, $pv);
             if (Cat::isMatch($r['category'])) $clubAmount = Pricing::match(Db::one('SELECT * FROM clubs WHERE id = ?', [$r['club_id']]), count($lanes), $minutes);
             Db::update('reservations', ['start_at' => $start, 'end_at' => $end, 'late_change' => $late, 'club_amount_cents' => $clubAmount, 'updated_utc' => Clock::nowUtc()], 'id = ?', [$id]);
             Coverage::plan($id);

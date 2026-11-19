@@ -325,12 +325,14 @@ function staffBooking(pre) {
     '<div class="row"><div class="field"><label>Datum</label><input type="date" name="date" value="' + pre.date + '"></div><div class="field"><label>Početak</label><input type="time" step="900" name="time" value="' + pre.time + '"></div>' +
     '<div class="field"><label>Trajanje (min)</label><input type="number" name="minutes" min="30" step="30" value="60"></div></div>' +
     '<div class="field" id="lanesbox"><label>Staze</label>' + laneChips([pre.lane]) + '</div>' +
+    '<div class="field" id="fixedbox" hidden><label class="rs-small"><input type="checkbox" name="fixed"> Ovo je zahtjev za stalni (fiksni) termin — svake sedmice, čeka odobrenje</label></div>' +
     '<div class="field"><label>Napomena</label><input name="notes"></div><div id="q"></div><div id="e"></div><div class="btns"><button class="btn accent" id="ok">Upiši</button></div>', async (box, close) => {
     const clubs = await api('GET', 'clubs').catch(() => []);
     $('[name=club_id]', box).innerHTML = clubs.map((c) => '<option value="' + c.id + '">' + esc(c.name) + '</option>').join('');
     const isMatch = () => val(box, 'category') === 'match';
     const sync = () => {
       $('#matchbox', box).hidden = !isMatch(); $('#guestbox', box).hidden = isMatch(); $('#lanesbox', box).hidden = isMatch();
+      $('#fixedbox', box).hidden = val(box, 'category') !== 'training';
       if (isMatch()) $('[name=minutes]', box).value = 150;
       else if (val(box, 'category') === 'birthday' && +val(box, 'minutes') < 60) $('[name=minutes]', box).value = 60;
       quote();
@@ -362,6 +364,16 @@ function staffBooking(pre) {
     ['date', 'time', 'minutes'].forEach((n) => ($('[name=' + n + ']', box).onchange = quote));
     $('#ok', box).onclick = async () => {
       $('#ok', box).disabled = true;
+      if (val(box, 'category') === 'training' && $('[name=fixed]', box).checked) {
+        try {
+          const u = val(box, 'user_id') ? await api('GET', 'users/' + val(box, 'user_id')) : null;
+          if (!u || !u.user.club_id) throw Object.assign(new Error('Gost mora biti član kluba za stalni termin.'), { data: {} });
+          const d = val(box, 'date'); const wd = ((new Date(d + 'T12:00:00').getDay() + 6) % 7) + 1;
+          await api('POST', 'series', { club_id: u.user.club_id, weekday: wd, start_time: val(box, 'time'), minutes: +val(box, 'minutes'), lane_count: chosenLanes(box).length, valid_from: d, note: val(box, 'notes') });
+          close(); toast('Zahtjev za stalni termin poslan na odobrenje.'); S.reloadCal && S.reloadCal();
+        } catch (e) { errBox($('#e', box), e); $('#ok', box).disabled = false; }
+        return;
+      }
       try { const r = await api('POST', 'reservations', body()); close(); toast('Upisano: ' + r.category_label + ' ' + hm(r.start_at) + '–' + hm(r.end_at)); S.reloadCal && S.reloadCal(); }
       catch (e) { errBox($('#e', box), e); $('#ok', box).disabled = false; }
     };
@@ -754,9 +766,12 @@ const ADMIN = {
     const c = p.current, f = (x) => (x / 100).toFixed(2).replace('.', ',');
     v.innerHTML = '<h2>Cjenovnik</h2><div class="card"><div class="sum"><span>Rekreacija / rođendan: po započetih 30 min po stazi</span><span>' + km(c.recreation_30_cents) + '</span></div><div class="sum"><span>Minimum po stazi</span><span>' + km(c.recreation_min_cents) + '</span></div><div class="sum"><span>Patike (par)</span><span>' + km(c.shoes_cents) + '</span></div><div class="sum"><span>Trening (staza × sat)</span><span>' + km(c.training_lane_hour_cents) + '</span></div><div class="sum"><span>Mjesečna / VIP</span><span>' + km(c.monthly_cents) + '</span></div><div class="sum"><span>Dio termina nepokriven mjesečnom/bonusom: po započetih 30 min <span class="tag warn">otvorena odluka</span></span><span>' + km(c.monthly_remainder_30_cents) + (c.monthly_remainder_min_cents ? ', najmanje ' + km(c.monthly_remainder_min_cents) : ', bez minimuma') + '</span></div><p class="rs-small rs-muted">Primjeri (trenutno pravilo): 2 h termin, 1,5 h iz mjesečne → nepokrivenih 30 min = ' + km(c.monthly_remainder_30_cents) + '. 1,5 h termin, 30 min iz mjesečne → nepokrivenih 60 min = ' + km(2 * c.monthly_remainder_30_cents) + '. Staza bez ikakvog pokrića = obična rekreacija (najmanje ' + km(c.recreation_min_cents) + ').</p><p class="rs-small rs-muted">Verzija #' + c.id + '. Svaka rezervacija pamti verziju cijene — promjena ne mijenja stare stavke.</p></div>' +
       '<div class="card"><h3>Nedolazak na rođendan <span class="tag warn">otvorena odluka</span></h3><p class="rs-small">Trenutno: <b>' + (c.birthday_noshow_debt ? 'automatski se evidentira dug (kao rekreacija)' : 'BEZ automatskog duga') + '</b> — ovo je prijedlog, nije posebno potvrđena odluka vlasnika.</p><p class="rs-small rs-muted">Primjer: rođendan na 3 staze, 2 h, gost ne dođe → ' + (c.birthday_noshow_debt ? 'evidentira se dug od ' + km(c.birthday_noshow_example_cents) : 'NE evidentira se dug (iako bi po cijeni rekreacije iznosio ' + km(c.birthday_noshow_example_cents) + ')') + '.</p>' + (can('prices.manage') ? '<label class="rs-small"><input type="checkbox" id="bnd"' + (c.birthday_noshow_debt ? ' checked' : '') + '> Automatski evidentiraj dug za nedolazak na rođendan</label>' : '') + '</div>' +
+      '<div class="card"><h3>Besplatan trening (sezona)</h3><p class="rs-small">' + (c.training_free_until ? 'Trening se svim klubovima ne naplaćuje do <b>' + hDate(c.training_free_until) + '</b> (termini se i dalje upisuju i broje).' : 'Trening se trenutno naplaćuje normalno — nema sezonskog izuzeća.') + '</p>' + (can('prices.manage') ? '<div class="row"><div class="field"><label>Besplatno do (datum)</label><input type="date" id="tfu" value="' + (c.training_free_until || '') + '"></div><button class="btn" id="tfu-save" style="align-self:end">Sačuvaj</button>' + (c.training_free_until ? '<button class="btn danger" id="tfu-clear" style="align-self:end">Ukini izuzeće</button>' : '') + '</div>' : '') + '</div>' +
       (can('prices.manage') ? '<div class="card"><h3>Nova verzija cijena</h3><div class="row"><div class="field"><label>30 min po stazi</label><input name="r30" value="' + f(c.recreation_30_cents) + '"></div><div class="field"><label>Minimum</label><input name="rmin" value="' + f(c.recreation_min_cents) + '"></div><div class="field"><label>Patike</label><input name="sh" value="' + f(c.shoes_cents) + '"></div><div class="field"><label>Trening</label><input name="tr" value="' + f(c.training_lane_hour_cents) + '"></div><div class="field"><label>Mjesečna</label><input name="mo" value="' + f(c.monthly_cents) + '"></div><div class="field"><label>Nepokriveni dio: po 30 min</label><input name="rem" value="' + f(c.monthly_remainder_30_cents) + '"></div><div class="field"><label>Nepokriveni dio: minimum (0 = bez)</label><input name="remmin" value="' + f(c.monthly_remainder_min_cents) + '"></div></div><div class="field"><label>Napomena</label><input name="note"></div><div id="e"></div><button class="btn primary" id="ok">Sačuvaj novu verziju</button></div>' : '');
     if ($('#ok', v)) $('#ok', v).onclick = async () => { try { await api('POST', 'prices', { recreation_30: val(v, 'r30'), recreation_min: val(v, 'rmin'), shoes: val(v, 'sh'), training_lane_hour: val(v, 'tr'), monthly: val(v, 'mo'), monthly_remainder_30: val(v, 'rem'), monthly_remainder_min: val(v, 'remmin'), note: val(v, 'note') }); toast('Nova verzija cijena'); ADMIN.cijene(v); } catch (e) { errBox($('#e', v), e); } };
     if ($('#bnd', v)) $('#bnd', v).onchange = async (e) => { try { await api('POST', 'settings/birthday-debt', { enabled: e.target.checked }); toast('Sačuvano'); ADMIN.cijene(v); } catch (e2) { toast(e2.message); ADMIN.cijene(v); } };
+    if ($('#tfu-save', v)) $('#tfu-save', v).onclick = async () => { try { await api('POST', 'settings/training-free-until', { until: val(v, 'tfu') || null }); toast('Sačuvano'); ADMIN.cijene(v); } catch (e2) { toast(e2.message); } };
+    if ($('#tfu-clear', v)) $('#tfu-clear', v).onclick = async () => { try { await api('POST', 'settings/training-free-until', {}); toast('Izuzeće ukinuto'); ADMIN.cijene(v); } catch (e2) { toast(e2.message); } };
   },
 
   async ovlastenja(v) {
@@ -814,7 +829,7 @@ async function userCard(id) {
     '<div>Klub</div><div>' + (can('clubs.manage') ? '<select id="uclub"><option value="">— nije član —</option>' + clubs.map((c) => '<option value="' + c.id + '"' + (+c.id === +u.club_id ? ' selected' : '') + '>' + esc(c.name) + '</option>').join('') + '</select>' : esc(clubs.find((c) => +c.id === +u.club_id)?.name || '—')) + '</div>' +
     '<div>Mjesečna</div><div>' + (pass ? (pass.kind === 'vip' ? 'VIP ' : '') + 'do ' + hDate(addDays(pass.end_date, -1)) + ' · ' + hrs(pass.weekly_minutes) + '/sed · ostalo ove sedmice ' + hrs(m.regular_left) : 'nema aktivne') + (m.pending_request ? ' <span class="tag warn">zahtjev</span>' : '') + '</div><div>Bonus</div><div>' + hrs(m.bonus_balance) + '</div></div>';
   for (const w of o.warnings) h += '<div class="note">' + esc(w.text) + '</div>';
-  h += '<div class="btns">' + (can('monthly.manage') ? '<button class="btn accent" id="act">Primljena gotovina — aktiviraj mjesečnu</button>' : '') + (can('bonus.manage') ? '<button class="btn" id="bon">Bonus sati</button>' : '') + (can('users.block') ? (u.blocked ? '<button class="btn" id="unb">Odblokiraj</button>' : '<button class="btn danger" id="blk">Blokiraj</button>') : '') + (can('users.manage') ? '<button class="btn" id="edu">Uredi podatke</button>' : '') + (can('users.manage') && u.role === 'guest' ? '<button class="btn danger" id="delu">Obriši korisnika</button>' : '') + '</div>';
+  h += '<div class="btns">' + (can('monthly.manage') ? '<button class="btn accent" id="act">Primljena gotovina — aktiviraj mjesečnu</button>' : '') + (can('bonus.manage') ? '<button class="btn" id="bon">Bonus sati</button>' : '') + (can('users.block') ? (u.blocked ? '<button class="btn" id="unb">Odblokiraj</button>' : '<button class="btn danger" id="blk">Blokiraj</button>') : '') + (can('users.manage') ? '<button class="btn" id="edu">Uredi podatke</button>' : '') + (can('users.manage') && u.email ? '<button class="btn accent" id="sendacc">Pošalji nalog na email</button>' : '') + (can('users.manage') && u.role === 'guest' ? '<button class="btn danger" id="delu">Obriši korisnika</button>' : '') + '</div>';
   h += '<h3>Dugovi</h3>' + (o.debts.length ? '<ul class="list-plain">' + o.debts.map((d) => '<li>' + esc(d.reason) + ' · ' + km(d.amount_cents) + ' · <span class="tag ' + (d.status === 'open' ? 'bad' : 'ok') + '">' + ({ open: 'otvoren', paid: 'naplaćen', forgiven: 'oprošten' }[d.status]) + '</span>' + (d.status === 'open' ? (can('cash.collect') ? ' <button class="btn sm" data-pay="' + d.id + '">Naplati</button>' : '') + (can('debt.forgive') ? ' <button class="btn sm" data-fg="' + d.id + '">Oprosti</button>' : '') : '') + '</li>').join('') + '</ul>' : '<p class="rs-muted">Nema.</p>');
   h += '<h3>Rezervacije</h3>' + resTable(o.upcoming.concat(o.past).slice(0, 30), false) + '<div id="pe"></div>';
   panel(h, (p) => {
@@ -867,3 +882,6 @@ addEventListener('resize', setTop);
     else if (page === 'admin') await adminPage(root);
   } catch (e) { errBox(root, e); }
 })();
+
+// instalacija na početni ekran (Android) — minimalan service worker, bez keširanja
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

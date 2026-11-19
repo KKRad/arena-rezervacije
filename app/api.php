@@ -123,6 +123,18 @@ final class Api
                     Audit::log('user.deleted', 'user', $id, ['name' => $label, 'phone' => $u['phone']]);
                 });
                 return null;
+            case 'POST users/:id/send-account':
+                $this->staff('users.manage');
+                $u = Db::one('SELECT * FROM users WHERE id = ?', [$id]);
+                if (!$u) throw new AppError('Korisnik ne postoji.', 404);
+                if (!$u['email']) throw new AppError('Korisnik nema unesen email — prvo ga dodajte u "Uredi podatke".');
+                $pass = substr(str_replace(['+', '/', '='], '', base64_encode(random_bytes(9))), 0, 10);
+                Db::update('users', ['password_hash' => password_hash($pass, PASSWORD_DEFAULT), 'email_verified_utc' => $u['email_verified_utc'] ?? Clock::nowUtc(), 'updated_utc' => Clock::nowUtc()], 'id = ?', [$id]);
+                $body = 'Arena Bakarni: vaš nalog za rezervacije je spreman.' . "\n" . 'Telefon: ' . Phone::pretty($u['phone']) . "\n" . 'Lozinka: ' . $pass . "\n" . 'Prijava: ' . rtrim((string) Config::get('base_url', ''), '/') . '/nalog/';
+                $oid = Notify::direct('account_created', 'email', $u['email'], $body, 'account_created:' . $id . ':' . time(), 'Arena Bakarni — vaš nalog');
+                $status = Notify::sendNow($oid);
+                Audit::log('user.account_emailed', 'user', $id, ['email' => $u['email'], 'status' => $status]);
+                return ['status' => $status];
             case 'POST users/:id/bonus': $this->staff('bonus.manage'); Coverage::manualBonus($id, int_req($in, 'minutes'), str_req($in, 'reason', 255)); return $this->userCard($id);
             case 'GET users/:id/monthly-preview': $this->staff('monthly.manage'); return Coverage::activationPreview($id);
             case 'POST users/:id/monthly': $a = $this->staff('monthly.manage'); Coverage::activate($id, (string) ($in['kind'] ?? 'standard'), isset($in['weekly_minutes']) ? (int) $in['weekly_minutes'] : null, $a, !empty($in['confirm_early'])); return $this->userCard($id);
@@ -174,7 +186,16 @@ final class Api
                 $this->staff('res.read'); $pv = Pricing::current();
                 return ['current' => $pv, 'history' => Db::all('SELECT * FROM price_versions ORDER BY id DESC'),
                     'birthday_noshow_debt' => Settings::get('birthday_noshow_debt') === '1',
-                    'birthday_noshow_example_cents' => Pricing::laneCash(120, $pv) * 3];
+                    'birthday_noshow_example_cents' => Pricing::laneCash(120, $pv) * 3,
+                    'training_free_until' => Settings::get('training_free_until')];
+            case 'POST settings/training-free-until':
+                $this->staff('prices.manage');
+                $until = str_opt($in, 'until');
+                if ($until !== null && !T::validDate($until)) throw new AppError('Neispravan datum.');
+                if ($until === null) Db::q("DELETE FROM settings WHERE k = 'training_free_until'");
+                else Settings::set('training_free_until', $until);
+                Audit::log('settings.training_free_until', 'settings', null, ['until' => $until]);
+                return null;
             case 'POST settings/birthday-debt':
                 $this->staff('prices.manage'); Settings::set('birthday_noshow_debt', !empty($in['enabled']) ? '1' : '0');
                 Audit::log('settings.birthday_noshow_debt', 'settings', null, ['enabled' => !empty($in['enabled'])]);

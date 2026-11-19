@@ -91,6 +91,7 @@ table.t td.num, table.t th.num { text-align: right; white-space: nowrap; }
 .blk.mine { outline: 3px solid var(--orange); outline-offset: -3px; }
 .blk.st-cancelled { opacity: .35; background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.35) 0 4px, transparent 4px 8px) !important; }
 .blk.st-no_show { opacity: .55; }
+.blk.st-done { background: var(--ok) !important; }
 .blk .badge { position: absolute; top: 1px; right: 2px; font-size: 10px; background: rgba(0,0,0,.35); border-radius: 4px; padding: 0 3px; }
 .blk.ev { opacity: .92; }
 .blk.trn-open { opacity: .55; background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.4) 0 5px, transparent 5px 10px) !important; }

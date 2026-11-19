@@ -259,7 +259,7 @@ final class Api
         $min = int_req($in, 'minutes');
         $isStaff = Perms::isStaff($u) && !empty($in['as_staff']);
         $user = $isStaff ? (!empty($in['user_id']) ? Auth::userById((int) $in['user_id']) : (!empty($in['guest']['phone']) ? Auth::userByPhone((string) Phone::normalize($in['guest']['phone'])) : null)) : $u;
-        $cat = $isStaff ? (string) ($in['category'] ?? 'recreation') : ($u['club_id'] && empty($in['personal']) ? 'training' : 'recreation');
+        $cat = $isStaff ? (string) ($in['category'] ?? 'recreation') : ($u['club_id'] && empty($in['personal']) && in_array(T::weekday(T::day($start)), [2, 4], true) ? 'training' : 'recreation');
         $end = Reservations::validateTime($start, $min, $cat, $isStaff);
         $want = isset($in['lanes']) && is_array($in['lanes']) && $in['lanes'] ? $in['lanes'] : (int) ($in['lane_count'] ?? 1);
         $lanes = Availability::pick($start, $end, $want);

@@ -111,7 +111,7 @@ final class Reservations
         } else {
             if ($actor['blocked_utc']) throw new AppError('Vaš nalog je blokiran za nove rezervacije. Obratite se osoblju.', 403);
             $user = $actor;
-            if ($user['club_id'] && empty($in['personal'])) { $category = 'training'; $clubId = (int) $user['club_id']; }
+            if ($user['club_id'] && empty($in['personal']) && in_array(T::weekday(T::day($start)), [2, 4], true)) { $category = 'training'; $clubId = (int) $user['club_id']; }
         }
 
         $end = self::validateTime($start, $minutes, $category, $staffMode);

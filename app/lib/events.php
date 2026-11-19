@@ -50,6 +50,35 @@ final class Events
         return self::get($id, true);
     }
 
+    /** Izmjena vremena (npr. kvalifikacije pomjerene) — čuva vrstu/staze, provjerava nove konflikte,
+     * odbija ako bi postojeći upisani nastupi ostali van novog raspona. */
+    public static function reschedule(array $actor, int $id, array $in): array
+    {
+        Perms::require($actor, 'events.manage');
+        Db::tx(function () use ($id, $in) {
+            $e = Db::one("SELECT * FROM events WHERE id = ? AND status = 'active' FOR UPDATE", [$id]);
+            if (!$e) throw new AppError('Događaj nije aktivan.');
+            $lanes = array_map('intval', array_column(Db::all('SELECT lane_id FROM event_lanes WHERE event_id = ?', [$id]), 'lane_id'));
+            $start = T::parseLocal((string) ($in['start'] ?? ''));
+            $end = T::parseLocal((string) ($in['end'] ?? ''));
+            if (T::day($start) !== T::day($end) && T::hm($end) !== '00:00') throw new AppError('Događaj mora biti u okviru jednog dana.');
+            if ($end <= $start) throw new AppError('Kraj mora biti poslije početka.');
+            if (T::hm($start) < '08:00' || T::hm($end) > '23:00') throw new AppError('Događaj mora biti između 08:00 i 23:00.');
+            if (!preg_match('/:(00|15|30|45):00$/', $start) || !preg_match('/:(00|15|30|45):00$/', $end)) throw new AppError('Vrijeme u koracima od 15 minuta.');
+            if (Db::val('SELECT COUNT(*) FROM event_entries WHERE event_id = ? AND (start_at < ? OR end_at > ?)', [$id, $start, $end])) {
+                throw new AppError('Postoje upisani nastupi van novog vremena — prvo ih uklonite ili prilagodite pa pokušajte ponovo.');
+            }
+            Db::lockDay(T::day($start)); Db::lockDay(T::day($e['start_at']));
+            $c = Availability::conflicts($start, $end, $lanes, $id);
+            if ($c) throw new AppError('Prije potvrde riješite postojeće konflikte u novom terminu.', 409, ['conflicts' => $c]);
+            Db::q('DELETE FROM lane_slots WHERE event_id = ?', [$id]);
+            Availability::occupy($lanes, $start, $end, null, $id);
+            Db::update('events', ['start_at' => $start, 'end_at' => $end], 'id = ?', [$id]);
+            Audit::log('event.rescheduled', 'event', $id, ['from' => [$e['start_at'], $e['end_at']], 'to' => [$start, $end]]);
+        });
+        return self::get($id, true);
+    }
+
     public static function cancel(array $actor, int $id, string $reason): void
     {
         Perms::require($actor, 'events.manage');

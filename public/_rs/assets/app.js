@@ -470,7 +470,7 @@ async function openEvent(id) {
   if (e.kind === 'qualification') h += '<p class="rs-small rs-muted">Slobodna mjesta se ne rezervišu online — prijava telefonom, osoblje upisuje igrača.</p>';
   h += '<table class="t"><tr><th>Vrijeme</th><th>Staza</th><th>Igrač</th>' + (staffE ? '<th></th>' : '') + '</tr>' + (items || []).map((p) => '<tr><td>' + hm(p.start_at) + '–' + hm(p.end_at) + '</td><td>' + p.lane_id + '</td><td>' + (p.player_name ? esc(p.player_name) : '<span class="rs-muted">slobodno</span>') + '</td>' + (staffE ? '<td>' + (p.player_name ? (p.id || e.entries.find((x) => +x.lane_id === +p.lane_id && x.start_at === p.start_at)?.id ? '<button class="btn sm danger" data-del="' + (p.id || e.entries.find((x) => +x.lane_id === +p.lane_id && x.start_at === p.start_at).id) + '">Ukloni</button>' : '') : '<button class="btn sm" data-add="' + p.lane_id + '|' + p.start_at + '">Upiši</button>') + '</td>' : '') + '</tr>').join('') + '</table>';
   if (staffE && e.kind === 'tournament') h += '<h3>Upis nastupa</h3><div class="row"><div class="field"><label>Staza</label><select name="lane">' + e.lanes.map((l) => '<option>' + l + '</option>').join('') + '</select></div><div class="field"><label>Od</label><input type="time" step="900" name="from" value="' + hm(e.start_at) + '"></div><div class="field"><label>Do</label><input type="time" step="900" name="to"></div></div><div class="field"><label>Igrač</label><input name="player"></div><button class="btn" id="add-t">Dodaj</button>';
-  if (mgr) h += '<div class="btns" style="margin-top:14px"><button class="btn danger" id="ev-cancel">Otkaži događaj</button></div>';
+  if (mgr) h += '<div class="btns" style="margin-top:14px"><button class="btn" id="ev-resched">Izmijeni vrijeme</button><button class="btn danger" id="ev-cancel">Otkaži događaj</button></div>';
   h += '<div id="pe"></div>';
   panel(h, (p) => {
     const reload = () => { S.reloadCal && S.reloadCal(); openEvent(id); };
@@ -478,6 +478,9 @@ async function openEvent(id) {
     $$('[data-del]', p).forEach((b) => (b.onclick = async () => { if (!await ask('Ukloniti igrača?')) return; try { await api('POST', 'entries/' + b.dataset.del + '/delete', {}); reload(); } catch (er) { errBox($('#pe', p), er); } }));
     if ($('#add-t', p)) $('#add-t', p).onclick = async () => { const d = e.start_at.slice(0, 10); try { await api('POST', 'events/' + id + '/entries', { lane_id: +val(p, 'lane'), start: d + ' ' + val(p, 'from'), end: val(p, 'to') ? d + ' ' + val(p, 'to') : '', player_name: val(p, 'player') }); reload(); } catch (er) { errBox($('#pe', p), er); } };
     if ($('#ev-cancel', p)) $('#ev-cancel', p).onclick = async () => { const why = await askText('Razlog otkazivanja događaja:'); if (!why) return; try { await api('POST', 'events/' + id + '/cancel', { reason: why }); closePanel(); S.reloadCal && S.reloadCal(); } catch (er) { errBox($('#pe', p), er); } };
+    if ($('#ev-resched', p)) $('#ev-resched', p).onclick = () => modal('<h3>Izmijeni vrijeme — ' + esc(e.title) + '</h3><div class="row"><div class="field"><label>Početak</label><input type="time" step="900" name="start" value="' + hm(e.start_at) + '"></div><div class="field"><label>Kraj</label><input type="time" step="900" name="end" value="' + hm(e.end_at) + '"></div></div><div id="e2"></div><button class="btn primary" id="ok-r">Sačuvaj</button>', (box, close) => {
+      $('#ok-r', box).onclick = async () => { const d = e.start_at.slice(0, 10); try { await api('POST', 'events/' + id + '/reschedule', { start: d + ' ' + val(box, 'start'), end: d + ' ' + val(box, 'end') }); close(); reload(); } catch (er) { errBox($('#e2', box), er); } };
+    });
   });
 }
 

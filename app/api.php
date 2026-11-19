@@ -139,6 +139,7 @@ final class Api
             case 'POST events/preview': return Events::preview($this->me(), $in);
             case 'POST events': return Events::create($this->me(), $in);
             case 'POST events/:id/cancel': Events::cancel($this->me(), $id, (string) ($in['reason'] ?? '')); return null;
+            case 'POST events/:id/reschedule': return Events::reschedule($this->me(), $id, $in);
             case 'POST events/:id/entries': Events::addEntry($this->me(), $id, $in); return Events::get($id, true);
             case 'POST entries/:id/delete': Events::removeEntry($this->me(), $id); return null;
 

@@ -106,6 +106,23 @@ final class Api
                 $this->staff('users.block'); Db::update('users', ['blocked_utc' => null, 'blocked_by' => null, 'blocked_reason' => null], 'id = ?', [$id]);
                 Audit::log('user.unblocked', 'user', $id); return $this->userCard($id);
             case 'POST users/:id/club': Clubs::setMember($this->me(), $id, !empty($in['club_id']) ? (int) $in['club_id'] : null); return $this->userCard($id);
+            case 'POST users/:id/delete':
+                $a = $this->staff('users.manage');
+                $u = Db::one('SELECT * FROM users WHERE id = ?', [$id]);
+                if (!$u) throw new AppError('Korisnik ne postoji.', 404);
+                if ($u['role'] !== 'guest') throw new AppError('Samo gostinski profili se mogu brisati — osoblje/menadžera/vlasnika uklonite preko Ovlaštenja.');
+                if (Db::val("SELECT COUNT(*) FROM debts WHERE user_id = ? AND status = 'open'", [$id])) throw new AppError('Korisnik ima otvoren dug — prvo naplatite ili oprostite dug.');
+                Db::tx(function () use ($id, $u, $a) {
+                    $label = trim($u['first_name'] . ' ' . $u['last_name']);
+                    Db::q("UPDATE reservations SET user_id = NULL, guest_label = COALESCE(guest_label, ?) WHERE user_id = ?", [$label, $id]);
+                    Db::q('DELETE FROM monthly_passes WHERE user_id = ?', [$id]);
+                    Db::q('DELETE FROM monthly_requests WHERE user_id = ?', [$id]);
+                    Db::q('DELETE FROM user_permissions WHERE user_id = ?', [$id]);
+                    Db::q('DELETE FROM sessions WHERE user_id = ?', [$id]);
+                    Db::q('DELETE FROM users WHERE id = ?', [$id]);
+                    Audit::log('user.deleted', 'user', $id, ['name' => $label, 'phone' => $u['phone']]);
+                });
+                return null;
             case 'POST users/:id/bonus': $this->staff('bonus.manage'); Coverage::manualBonus($id, int_req($in, 'minutes'), str_req($in, 'reason', 255)); return $this->userCard($id);
             case 'GET users/:id/monthly-preview': $this->staff('monthly.manage'); return Coverage::activationPreview($id);
             case 'POST users/:id/monthly': $a = $this->staff('monthly.manage'); Coverage::activate($id, (string) ($in['kind'] ?? 'standard'), isset($in['weekly_minutes']) ? (int) $in['weekly_minutes'] : null, $a, !empty($in['confirm_early'])); return $this->userCard($id);

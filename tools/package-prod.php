@@ -30,6 +30,8 @@ foreach (['logo-light.webp', 'favicon.png'] as $f) copy("$root/../arena-bakarni-
 $dbExport = var_export(['dsn' => "mysql:host=127.0.0.1;port=3306;dbname=$dbName;charset=utf8mb4", 'user' => $dbUser, 'pass' => $pass], true);
 $smtpFile = "$root/storage/prod-smtp.json";
 $channels = is_file($smtpFile) ? ['email' => json_decode((string) file_get_contents($smtpFile), true)] : [];
+$tgFile = "$root/storage/prod-telegram.json";
+if (is_file($tgFile)) $channels['telegram'] = json_decode((string) file_get_contents($tgFile), true);
 $channelsExport = var_export($channels, true);
 file_put_contents("$out/config.php", "<?php\n// PRODUKCIJA — stvarni podaci, stvarni gosti.\nreturn ['env' => 'prod', 'auto_setup' => false, 'show_dev_codes' => false,\n  'db' => $dbExport,\n  'data_dir' => dirname(__DIR__) . '/storage',\n  'base_url' => 'https://{$opts['domain']}', 'cookie_secure' => true, 'registration_enabled' => true,\n  'channels' => $channelsExport,\n];\n");
 $htDeny = "Require all denied\n";

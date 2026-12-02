@@ -73,6 +73,16 @@ final class DayClose
         return $d;
     }
 
+    /**
+     * Isto kao paymentDay(), ali za retroaktivan unos (mjesečna/članarina sa ranijim datumom početka —
+     * korisnik je stvarno plaćen od tog datuma, ne danas). Prošli dan se upisuje tačno na taj datum, čak i ako
+     * je taj dan već zaključen — namjerno, jer je ovo ispravan istorijski unos, a ne nova uplata "danas".
+     */
+    public static function paymentDayFor(string $start): string
+    {
+        return $start < Clock::today() ? $start : self::paymentDay();
+    }
+
     /** Lični termini tog dana koji još nisu završeni — ne blokiraju zaključenje (informativno). */
     public static function openLater(string $day): array
     {
@@ -107,11 +117,17 @@ final class DayClose
     public static function totals(string $day): array
     {
         $rows = Db::all('SELECT kind, category, SUM(amount_cents) s, COUNT(*) n FROM payments WHERE business_day = ? GROUP BY kind, category', [$day]);
-        $t = ['lane' => 0, 'shoes' => 0, 'monthly' => 0, 'debt' => 0, 'by_category' => [], 'total' => 0];
+        $t = ['lane' => 0, 'birthday' => 0, 'shoes' => 0, 'monthly' => 0, 'debt' => 0, 'by_category' => [], 'total' => 0];
         foreach ($rows as $r) {
-            $t[$r['kind']] += (int) $r['s'];
             $t['total'] += (int) $r['s'];
-            if ($r['kind'] === 'lane') $t['by_category'][$r['category'] ?? 'recreation'] = ($t['by_category'][$r['category'] ?? 'recreation'] ?? 0) + (int) $r['s'];
+            if ($r['kind'] === 'lane') {
+                // Rođendan se prikazuje odvojeno od Kuglanja (rekreacije) u Dnevnom obračunu, iako su u istoj koloni plaćanja (kind='lane').
+                $cat = $r['category'] ?? 'recreation';
+                if ($cat === 'birthday') $t['birthday'] += (int) $r['s']; else $t['lane'] += (int) $r['s'];
+                $t['by_category'][$cat] = ($t['by_category'][$cat] ?? 0) + (int) $r['s'];
+            } else {
+                $t[$r['kind']] += (int) $r['s'];
+            }
         }
         $t['corrections'] = (int) Db::val('SELECT COALESCE(SUM(amount_cents),0) FROM payments WHERE business_day = ? AND (reverses_payment_id IS NOT NULL OR reason LIKE \'Ispravka%\')', [$day]);
         $t['shoe_pairs'] = (int) Db::val("SELECT COALESCE(SUM(c.qty),0) FROM charges c JOIN payments p ON p.reservation_id = c.reservation_id AND p.kind = 'shoes' AND p.reverses_payment_id IS NULL WHERE p.business_day = ? AND c.kind = 'shoes'", [$day]);

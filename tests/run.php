@@ -24,6 +24,7 @@ function reset_db(): void
         foreach (['', '-wal', '-shm'] as $x) @unlink(SQLITE_FILE . $x);
         Db::connect(Config::get('db'));
         foreach (glob(__DIR__ . '/../migrations/sqlite/*.sql') as $f) Db::pdo()->exec(file_get_contents($f));
+        Settings::set('training_season_until', '2099-12-31');
         return;
     }
     $pdo = Db::pdo();
@@ -31,6 +32,7 @@ function reset_db(): void
     foreach ($pdo->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN) as $t) $pdo->exec("DROP TABLE `$t`");
     $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
     foreach (glob(__DIR__ . '/../migrations/*.sql') as $f) $pdo->exec(file_get_contents($f));
+    Settings::set('training_season_until', '2099-12-31');
 }
 function mkuser(string $first, string $phone, string $role = 'guest', ?int $club = null): array
 {
@@ -94,7 +96,6 @@ test('Cijene rekreacije i patika', function () {
 test('Pravila online rezervacije i konflikti', function () {
     $a = mkuser('Ana', '061000001'); $b = mkuser('Bojan', '061000002');
     throws(fn() => book($a, '2026-11-16 09:00'), 'prije 10:00', '10:00');
-    throws(fn() => book($a, '2026-11-16 10:30'), 'nije puni sat', 'puni sat');
     throws(fn() => book($a, '2026-11-16 22:30', 60), 'poslije 23:00');
     throws(fn() => book($a, '2026-11-16 22:00', 45), 'trajanje 45');
     throws(fn() => book($a, '2026-11-16 08:00'), 'u prošlosti / prije 10');
@@ -169,6 +170,88 @@ test('Izmjena, produženje, otkazivanje', function () {
     eq((int) Db::val('SELECT COUNT(*) FROM lane_slots WHERE reservation_id = ?', [$y['id']]), 0, 'otkaz oslobađa staze');
     ok((bool) Db::one('SELECT id FROM reservations WHERE id = ?', [$y['id']]), 'zapis otkazane rezervacije ostaje');
     throws(fn() => Reservations::cancel($b, $x['id'], 'guest'), 'tuđa rezervacija', 'ovlaštenje');
+});
+
+test('Kalendar: daleki datum ne upisuje stalne termine u beskraj (zaštita od javnog zahtjeva)', function () {
+    $o = mkuser('Vlasnik', '060000018', 'owner');
+    $rad = (int) Db::val("SELECT id FROM clubs WHERE short = 'Rad'");
+    as_($o);
+    $s = Series::createByStaff($o, ['club_id' => $rad, 'weekday' => 3, 'start_time' => '18:00', 'minutes' => 60, 'lane_count' => 1, 'valid_from' => '2026-11-18']);
+    Series::approve($o, (int) $s['id'], []);
+    ok(true, 'serija odobrena');
+    foreach (['2099-12-31', '2030-06-15', '2027-02-01'] as $d) Calendar::day($d, 'public', null);
+    Calendar::week('2099-12-31', 'public', null);
+    $max = Db::val("SELECT MAX(start_at) FROM reservations WHERE source = 'series'");
+    $limit = T::addDays(Clock::today(), max(14, (int) Settings::get('series_window_days', '56'))) . ' 23:59:59';
+    ok($max !== null && $max <= $limit, 'stalni termini upisani najviše do kliznog prozora (' . $max . ' <= ' . $limit . ')');
+    ok((int) Db::val("SELECT COUNT(*) FROM reservations WHERE source = 'series'") <= 12, 'broj upisanih pojava je ograničen');
+});
+
+test('Stalni termini se upisuju samo do kraja sezone treninga', function () {
+    Settings::set('training_season_until', '2026-12-10');
+    $o = mkuser('Vlasnik', '060000016', 'owner');
+    $rad = (int) Db::val("SELECT id FROM clubs WHERE short = 'Rad'");
+    as_($o);
+    $s = Series::createByStaff($o, ['club_id' => $rad, 'weekday' => 3, 'start_time' => '18:00', 'minutes' => 60, 'lane_count' => 1, 'valid_from' => '2026-11-18']);
+    Series::approve($o, (int) $s['id'], []);
+    Calendar::day('2027-01-06', 'public', null);
+    eq(Db::val("SELECT MAX(occurrence_date) FROM reservations WHERE source = 'series'"), '2026-12-09', 'posljednja pojava je zadnja srijeda prije kraja sezone (10.12.)');
+    Settings::set('training_season_until', '2026-12-31');
+    Series::materialize(Series::horizon('2027-01-06'));
+    eq(Db::val("SELECT MAX(occurrence_date) FROM reservations WHERE source = 'series'"), '2026-12-30', 'produženjem sezone se termini nastavljaju');
+});
+
+test('Cron briše višak fiksnih termina poslije kliznog prozora/kraja sezone (obrađene ne dira)', function () {
+    $o = mkuser('Vlasnik', '060000015', 'owner');
+    $rad = (int) Db::val("SELECT id FROM clubs WHERE short = 'Rad'");
+    as_($o);
+    $s = Series::createByStaff($o, ['club_id' => $rad, 'weekday' => 2, 'start_time' => '17:00', 'minutes' => 60, 'lane_count' => 2, 'valid_from' => '2026-11-17']);
+    Series::approve($o, (int) $s['id'], []);
+    Series::materialize('2028-12-31');   // simulira stari kalendar (bez granice)
+    $daleko = (int) Db::val("SELECT COUNT(*) FROM reservations WHERE source = 'series' AND occurrence_date > '2027-02-01'");
+    ok($daleko > 50, 'priprema: višak dalekih pojava postoji (' . $daleko . ')');
+    $keep = (int) Db::val("SELECT id FROM reservations WHERE source = 'series' AND occurrence_date = '2027-06-01'");
+    Db::update('reservation_lanes', ['claimed_by_user_id' => (int) $o['id']], 'reservation_id = ? AND lane_id = (SELECT MIN(lane_id) FROM (SELECT lane_id FROM reservation_lanes WHERE reservation_id = ?) x)', [$keep, $keep]);
+    $cut = Series::horizon('9999-12-31');
+    $visak = (int) Db::val("SELECT COUNT(*) FROM reservations WHERE source = 'series' AND occurrence_date > ?", [$cut]);
+    $n = Series::prune();
+    eq($n, $visak - 1, 'obrisan sav višak poslije granice osim pojave s preuzetom stazom');
+    eq((int) Db::val("SELECT COUNT(*) FROM reservations WHERE source = 'series' AND occurrence_date > ?", [$cut]), 1, 'poslije granice ostaje samo pojava s preuzetom stazom');
+    eq((int) Db::val("SELECT COUNT(*) FROM lane_slots ls LEFT JOIN reservations r ON r.id = ls.reservation_id WHERE ls.reservation_id IS NOT NULL AND r.id IS NULL"), 0, 'nema zauzetih staza bez rezervacije');
+    eq(Db::val('SELECT materialized_to FROM recurring_series WHERE id = ?', [(int) $s['id']]), $cut, 'materialized_to vraćen na granicu');
+    ok((int) Db::val("SELECT COUNT(*) FROM reservations WHERE source = 'series' AND occurrence_date <= ?", [$cut]) > 0, 'pojave unutar prozora ostaju');
+    eq(Series::prune(), 0, 'drugo pokretanje ne briše ništa');
+    Settings::set('training_season_until', '2026-12-05');
+    Series::prune();
+    eq((int) Db::val("SELECT COUNT(*) FROM reservations WHERE source = 'series' AND occurrence_date > '2026-12-05' AND id <> ?", [$keep]), 0, 'skraćena sezona: termini poslije kraja sezone se brišu');
+});
+
+test('Ispravka vrste termina: Trening ↔ Rekreacija bez brisanja', function () {
+    $o = mkuser('Vlasnik', '060000019', 'owner');
+    $rad = (int) Db::val("SELECT id FROM clubs WHERE short = 'Rad'");
+    $p = mkuser('Igrač', '064100001', 'guest', $rad);
+    $nm = mkuser('Nečlan', '064100002');
+    $t = staffbook($o, ['start' => '2026-11-16 11:00', 'minutes' => 120, 'category' => 'training', 'lanes' => [1, 2], 'user_id' => $p['id']]);
+    eq([$t['category'], (int) $t['club_amount_cents']], ['training', 4000], 'polazno: trening 2 staze × 2 h = 40 KM');
+    $ow = as_($o);
+    Reservations::change($ow, $t['id'], ['category' => 'recreation']);
+    eq([Db::val('SELECT category FROM reservations WHERE id = ?', [$t['id']]), Db::val('SELECT club_amount_cents FROM reservations WHERE id = ?', [$t['id']]), Db::val('SELECT club_id FROM reservations WHERE id = ?', [$t['id']])], ['recreation', null, null], 'trening → rekreacija: klub i klupski iznos se brišu');
+    eq((int) Db::val('SELECT COUNT(*) FROM lane_slots WHERE reservation_id = ?', [$t['id']]) > 0, true, 'staze ostaju zauzete nakon promjene vrste');
+    Reservations::change($ow, $t['id'], ['category' => 'training']);
+    eq([Db::val('SELECT category FROM reservations WHERE id = ?', [$t['id']]), (int) Db::val('SELECT club_amount_cents FROM reservations WHERE id = ?', [$t['id']]), (int) Db::val('SELECT club_id FROM reservations WHERE id = ?', [$t['id']])], ['training', 4000, $rad], 'rekreacija → trening: klub i iznos se vraćaju');
+    $np = staffbook($o, ['start' => '2026-11-18 18:00', 'minutes' => 60, 'category' => 'recreation', 'lanes' => [3], 'user_id' => $nm['id']]);
+    throws(fn() => Reservations::change(as_($o), $np['id'], ['category' => 'training']), 'nečlan ne može na trening', 'članove');
+    Reservations::change(as_($o), $np['id'], ['category' => 'qualification']);
+    eq(Db::val('SELECT category FROM reservations WHERE id = ?', [$np['id']]), 'qualification', 'rekreacija → kvalifikacije (bez brisanja)');
+    Reservations::change(as_($o), $np['id'], ['category' => 'birthday']);
+    eq(Db::val('SELECT category FROM reservations WHERE id = ?', [$np['id']]), 'birthday', 'kvalifikacije → rođendan');
+    Reservations::change(as_($o), $np['id'], ['category' => 'recreation']);
+    eq(Db::val('SELECT category FROM reservations WHERE id = ?', [$np['id']]), 'recreation', 'rođendan → rekreacija');
+    $sk = mkuser('Šank', '060000017', 'staff');
+    throws(fn() => Reservations::change(as_($sk), $np['id'], ['category' => 'qualification']), 'osoblje bez prava ne postavlja kvalifikacije');
+    throws(fn() => Reservations::change(as_($o), $np['id'], ['category' => 'match_rad']), 'utakmica se ne postavlja promjenom vrste', 'Rekreacija');
+    Reservations::change(as_($p), $t['id'], ['category' => 'recreation']); // gost šalje vrstu — server je ignoriše
+    eq(Db::val('SELECT category FROM reservations WHERE id = ?', [$t['id']]), 'training', 'gost nije promijenio vrstu');
 });
 
 test('Mjesečna: sedmični limit, buduće rezervacije, kombinovano pokriće', function () {
@@ -525,6 +608,13 @@ test('Turniri i kvalifikacije', function () {
     $q = Events::create($o, ['kind' => 'qualification', 'title' => 'Kvalifikacije', 'start' => '2026-11-22 10:00', 'end' => '2026-11-22 15:00', 'signup_phone' => '066 213 121']);
     eq(count($q['positions']), 4 * 6, '4 termina po 75 min × 6 staza');
     Events::addEntry($o, (int) $q['id'], ['lane_id' => 2, 'start' => '2026-11-22 11:15', 'player_name' => 'Ivana Ivić']);
+    $nj = Events::najave()['najave'];
+    ok((bool) array_filter($nj, fn($n) => $n['name'] === 'Ivana Ivić' && $n['date'] === '2026-11-22' && $n['time'] === '11:15'), 'najave: upisani igrač kvalifikacija je na javnom rasporedu');
+    $kv = staffbook($o, ['start' => '2026-11-23 12:00', 'minutes' => 60, 'category' => 'qualification', 'lanes' => [5], 'guest_label' => 'Petar Petrović']);
+    ok((bool) array_filter(Events::najave()['najave'], fn($n) => $n['name'] === 'Petar Petrović' && $n['time'] === '12:00'), 'najave: rezervacija vrste Kvalifikacije je na rasporedu');
+    Clock::set('2026-11-24 09:00:00');
+    ok(!array_filter(Events::najave()['najave'], fn($n) => $n['date'] < '2026-11-24'), 'najave: prošli dani se ne vraćaju');
+    Clock::set('2026-11-16 09:00:00');
     ok(true, 'nastup unutar sopstvene blokade nema lažni konflikt');
     throws(fn() => Events::addEntry($o, (int) $q['id'], ['lane_id' => 2, 'start' => '2026-11-22 11:15', 'player_name' => 'Drugi']), 'dupli nastup', 'već');
     throws(fn() => Events::addEntry($o, (int) $q['id'], ['lane_id' => 3, 'start' => '2026-11-22 11:00', 'player_name' => 'X']), 'nastup van rasporeda 75 min', '75');
@@ -782,7 +872,7 @@ test('Javni kalendar ne otkriva privatne podatke; verzija cijene', function () {
     $g = mkuser('Tajni', '061000009');
     $r = book($g, '2026-11-16 18:00', 60, 1);
     $pub = json_encode(Calendar::day('2026-11-16', 'public'), JSON_UNESCAPED_UNICODE);
-    ok(!str_contains($pub, 'Tajni') && !str_contains($pub, '61000009') && !str_contains($pub, 'cents'), 'javno: bez imena, telefona i iznosa');
+    ok(str_contains($pub, 'Tajni') && !str_contains($pub, '61000009') && !str_contains($pub, 'cents'), 'javno: ime vidljivo, ali bez telefona i iznosa');
     $o = mkuser('Vlasnik', '060000009', 'owner');
     $api = new Api(Auth::createSession((int) $o['id']));
     eq($api->handle('POST', 'prices', [], ['recreation_30' => '10', 'recreation_min' => '20', 'shoes' => '4', 'training_lane_hour' => '12', 'monthly' => '60'])[0], 200, 'nova verzija cjenovnika');

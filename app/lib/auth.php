@@ -249,12 +249,15 @@ final class Auth
     }
     public static function logout(?string $token): void { if ($token) Db::q('DELETE FROM sessions WHERE token_hash = ?', [hash('sha256', $token)]); }
 
-    /** Profil koji pravi osoblje (bez lozinke) ili pronalazi postojeći po telefonu. */
+    /**
+     * Profil koji pravi osoblje (bez lozinke) ili pronalazi postojeći po telefonu.
+     * Telefon nije obavezan — za djecu (npr. Arena Pomladak) koja nemaju svoj broj, profil se pravi samo sa imenom
+     * (bez dedup provjere, jer nema po čemu uporediti).
+     */
     public static function findOrCreateProfile(array $in, array $by): array
     {
-        $phone = Phone::require($in['phone'] ?? null);
-        $ex = self::userByPhone($phone);
-        if ($ex) return $ex;
+        $phone = Phone::normalize($in['phone'] ?? null);
+        if ($phone) { $ex = self::userByPhone($phone); if ($ex) return $ex; }
         $first = str_req($in, 'first_name', 80);
         $id = Db::insert('users', ['first_name' => $first, 'last_name' => (string) ($in['last_name'] ?? ''), 'phone' => $phone,
             'email' => str_opt($in, 'email', 190), 'role' => 'guest', 'created_by' => $by['id'], 'created_utc' => Clock::nowUtc()]);
@@ -262,10 +265,31 @@ final class Auth
         return self::userById($id);
     }
 
+    /** Lični QR kod korisnika — generiše se lijeno (ne dira dosadašnje profile) i čuva da bude stabilan. */
+    public static function qrToken(int $userId): string
+    {
+        $t = Db::val('SELECT qr_token FROM users WHERE id = ?', [$userId]);
+        if ($t) return (string) $t;
+        return self::regenerateQrToken($userId);
+    }
+    public static function regenerateQrToken(int $userId): string
+    {
+        do { $t = bin2hex(random_bytes(16)); } while (Db::val('SELECT id FROM users WHERE qr_token = ?', [$t]));
+        Db::update('users', ['qr_token' => $t], 'id = ?', [$userId]);
+        Audit::log('user.qr_regenerated', 'user', $userId);
+        return $t;
+    }
+    public static function userByQrToken(string $token): ?array
+    {
+        if (!preg_match('/^[a-f0-9]{32}$/', $token)) return null;
+        return Db::one('SELECT * FROM users WHERE qr_token = ?', [$token]);
+    }
+
     public static function publicUser(array $u): array
     {
         return ['id' => (int) $u['id'], 'first_name' => $u['first_name'], 'last_name' => $u['last_name'], 'phone' => $u['phone'], 'phone_pretty' => Phone::pretty($u['phone']),
             'email' => $u['email'], 'username' => $u['username'], 'role' => $u['role'], 'club_id' => $u['club_id'] ? (int) $u['club_id'] : null,
-            'blocked' => $u['blocked_utc'] !== null, 'has_account' => (bool) $u['password_hash'], 'verified' => (bool) $u['email_verified_utc']];
+            'blocked' => $u['blocked_utc'] !== null, 'has_account' => (bool) $u['password_hash'], 'verified' => (bool) $u['email_verified_utc'],
+            'telegram_linked' => !empty($u['telegram_chat_id'])];
     }
 }

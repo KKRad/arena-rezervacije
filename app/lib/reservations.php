@@ -8,14 +8,40 @@ final class Reservations
     public const CAL_START = '08:00';
     public const LATE_NO_SHOW_MIN = 10;
     public const TIMELY_CANCEL_MIN = 120;
+    /** Osoblje (bez menadžerskih ovlaštenja) može direktno otkazati samo rezervaciju koju je upravo
+     * samo napravilo, i to u prvih ovoliko minuta (ispravka greške pri unosu) — inače ide zahtjev. */
+    public const STAFF_SELF_CANCEL_MIN = 10;
+    /** Broj nedolazaka od kojeg se gost prikazuje kao "na crnoj listi" (Administracija → Cijene). */
+    public const NO_SHOW_BLACKLIST_DEFAULT = 3;
 
-    /** Trening se ne naplaćuje klubu dok traje sezonsko besplatno razdoblje (postavka training_free_until)
-     * ili dok je klub trajno označen kao besplatan (clubs.free_training) — broj treninga se i dalje bilježi. */
-    private static function trainingFree(string $start, ?int $clubId): bool
+    public static function noShowBlacklistThreshold(): int
     {
-        if ($clubId && Db::val('SELECT free_training FROM clubs WHERE id = ?', [$clubId])) return true;
-        $until = Settings::get('training_free_until');
-        return $until !== null && T::day($start) <= $until;
+        return (int) (Settings::get('no_show_blacklist_threshold') ?? self::NO_SHOW_BLACKLIST_DEFAULT);
+    }
+
+    /** Klub trajno označen kao besplatan (npr. Arena Pomladak — omladinski pogon se ne naplaćuje). Trening
+     * se inače UVIJEK naplaćuje klubu po punoj cijeni dok traje sezona — nema sezonskog "besplatno". */
+    public static function clubAlwaysFree(?int $clubId): bool
+    {
+        return $clubId !== null && (bool) Db::val('SELECT free_training FROM clubs WHERE id = ?', [$clubId]);
+    }
+
+    /** Dogovorena cijena treninga po stazi/satu za konkretan klub (clubs.training_lane_hour_cents), ako je
+     * postavljena — inače NULL (koristi se opšta cijena iz cjenovnika). Npr. KK Zrinski ima drugačiju cijenu. */
+    public static function clubTrainingRateCents(?int $clubId): ?int
+    {
+        if (!$clubId) return null;
+        $v = Db::val('SELECT training_lane_hour_cents FROM clubs WHERE id = ?', [$clubId]);
+        return $v !== null ? (int) $v : null;
+    }
+
+    /** Sezona treninga (postavka training_season_until, Administracija → Cijene): dok traje, članovi kluba
+     * se na dane treninga automatski prebacuju na trening (naplaćuje se klubu) i taj termin je zaštićen
+     * (utorak/četvrtak 16–21h). Van sezone nema automatskog treninga — članovi plaćaju lično kao i svaki gost. */
+    public static function seasonActive(): bool
+    {
+        $until = Settings::get('training_season_until');
+        return $until !== null && Clock::today() <= $until;
     }
 
     public static function get(int $id): array
@@ -41,8 +67,6 @@ final class Reservations
         if (T::day(T::addMin($end, -1)) !== $day) throw new AppError('Termin mora završiti istog dana.');
         $hm = T::hm($start);
         if (!preg_match('/:(00|15|30|45)$/', $hm)) throw new AppError('Početak mora biti na 15 minuta.');
-        $fullHour = !Cat::isMatch($category) && $category !== 'training';
-        if ($fullHour && !$extending && substr($hm, 3) !== '00') throw new AppError('Standardne rezervacije počinju na puni sat.');
         if ($minutes <= 0 || $minutes % 15 !== 0) throw new AppError('Neispravno trajanje.');
         $min = $staff ? self::CAL_START : self::OPEN;
         if ($hm < $min) throw new AppError($staff ? 'Kalendar počinje u 08:00.' : 'Online rezervacije su moguće od 10:00.');
@@ -55,7 +79,7 @@ final class Reservations
         if (!$staff && !$extending && !in_array($minutes, [60, 90, 120], true)) throw new AppError('Trajanje online rezervacije: 60, 90 ili 120 minuta.');
         if ($category === 'birthday' && $minutes < 60) throw new AppError('Rođendan traje najmanje 60 minuta.');
         if (in_array($category, ['recreation', 'monthly', 'training', 'birthday', 'qualification'], true) && $minutes % 30 !== 0) throw new AppError('Trajanje mora biti u koracima od 30 minuta.');
-        if (!Cat::isClub($category) && in_array(T::weekday($day), [2, 4], true)) {
+        if (!Cat::isClub($category) && $category !== 'qualification' && self::seasonActive() && in_array(T::weekday($day), [2, 4], true)) {
             $winStart = $day . ' 16:00:00'; $winEnd = $day . ' 21:00:00';
             if ($start < $winEnd && $end > $winStart) throw new AppError('Utorkom i četvrtkom od 16 do 21h kuglana je rezervisana za treninge klubova.');
         }
@@ -105,13 +129,14 @@ final class Reservations
                 }
                 if ($user && $category === 'training') {
                     if (!$user['club_id']) throw new AppError('Treninzi su samo za članove klubova.');
+                    if (!self::seasonActive()) throw new AppError('Sezona treninga trenutno nije aktivna (Administracija → Cijene) — unesite kao rekreaciju.');
                     $clubId = (int) $user['club_id'];
                 }
             }
         } else {
             if ($actor['blocked_utc']) throw new AppError('Vaš nalog je blokiran za nove rezervacije. Obratite se osoblju.', 403);
             $user = $actor;
-            if ($user['club_id'] && empty($in['personal']) && in_array(T::weekday(T::day($start)), [2, 4], true)) { $category = 'training'; $clubId = (int) $user['club_id']; }
+            if ($user['club_id'] && empty($in['personal']) && self::seasonActive()) { $category = 'training'; $clubId = (int) $user['club_id']; } // dok traje sezona, član kluba je svakim danom na trošak kluba (osim ako izabere „plaćam lično“)
         }
 
         $end = self::validateTime($start, $minutes, $category, $staffMode);
@@ -121,7 +146,7 @@ final class Reservations
             Db::lockDay(T::day($start));
             $lanes = Availability::pick($start, $end, $want);
             $clubAmount = null;
-            if ($category === 'training') $clubAmount = self::trainingFree($start, $clubId) ? 0 : Pricing::training(count($lanes), $minutes, $pv);
+            if ($category === 'training') $clubAmount = self::clubAlwaysFree($clubId) ? 0 : Pricing::training(count($lanes), $minutes, $pv, self::clubTrainingRateCents($clubId));
             if (Cat::isMatch($category)) $clubAmount = Pricing::match(Db::one('SELECT * FROM clubs WHERE id = ?', [$clubId]), count($lanes), $minutes);
             $id = Db::insert('reservations', array_merge([
                 'user_id' => $user['id'] ?? null, 'category' => $category, 'club_id' => $clubId, 'start_at' => $start, 'end_at' => $end,
@@ -168,10 +193,29 @@ final class Reservations
             $minutes = isset($in['minutes']) ? int_req($in, 'minutes') : T::minutes($r0['start_at'], $r0['end_at']);
             $want = isset($in['lanes']) && is_array($in['lanes']) && $in['lanes'] ? $in['lanes'] : (isset($in['lane_count']) ? (int) $in['lane_count'] : $r0['lanes']);
         }
-        $end = self::validateTime($start, $minutes, $r0['category'], $staff, $extendOnly);
+        // Osoblje može ispraviti vrstu termina (Rekreacija, Trening, Rođendan, Kvalifikacije) bez brisanja i novog unosa.
+        $newCat = $r0['category'];
+        if (!$extendOnly && $staff && isset($in['category']) && $in['category'] !== '') {
+            $want_cat = (string) $in['category'];
+            $switchable = ['recreation', 'training', 'birthday', 'qualification'];
+            if (!in_array($want_cat, $switchable, true)) throw new AppError('Vrsta se može promijeniti na: Rekreacija, Trening, Rođendan ili Kvalifikacije.');
+            if (!in_array($r0['category'], array_merge($switchable, ['monthly']), true)) throw new AppError('Vrsta ovog termina se ne može mijenjati (utakmice i turniri se unose posebno).');
+            $curGroup = $r0['category'] === 'monthly' ? 'recreation' : $r0['category'];
+            if ($want_cat !== $curGroup) {
+                if ($want_cat === 'birthday') Perms::require($actor, 'events.birthday');
+                if ($want_cat === 'qualification') Perms::require($actor, 'events.manage');
+                if ($want_cat === 'training') {
+                    $u = $r0['user_id'] ? Auth::userById((int) $r0['user_id']) : null;
+                    if (!$u || !$u['club_id']) throw new AppError('Trening je samo za članove klubova — gost nema klub.');
+                    if (!self::seasonActive()) throw new AppError('Sezona treninga trenutno nije aktivna (Administracija → Cijene).');
+                }
+                $newCat = $want_cat;
+            }
+        }
+        $end = self::validateTime($start, $minutes, $newCat, $staff, $extendOnly);
         if (!$staff && !$extendOnly && !in_array($minutes, [60, 90, 120], true)) throw new AppError('Trajanje online rezervacije: 60, 90 ili 120 minuta.');
 
-        Db::tx(function () use ($actor, $id, $start, $end, $want, $minutes, $staff) {
+        Db::tx(function () use ($actor, $id, $start, $end, $want, $minutes, $staff, $newCat) {
             $days = array_unique([T::day($start), T::day(self::get($id)['start_at'])]); sort($days);
             foreach ($days as $d) Db::lockDay($d);
             $r = self::lockRow($id);
@@ -183,12 +227,20 @@ final class Reservations
             $late = !$staff && T::minutes(Clock::nowLocal(), $r['start_at']) < self::TIMELY_CANCEL_MIN ? 1 : (int) $r['late_change'];
             $pv = Pricing::version((int) $r['price_version_id']);
             $clubAmount = $r['club_amount_cents'];
-            if ($r['category'] === 'training') $clubAmount = self::trainingFree($start, $r['club_id']) ? 0 : Pricing::training(count($lanes), $minutes, $pv);
+            $clubId = $r['club_id'];
+            $catChanged = $newCat !== $r['category'];
+            if ($catChanged) {
+                // promjena vrste: klub i klupski iznos se postavljaju/brišu, a pokriće (mjesečna/bonus) se preračunava.
+                Coverage::release($id);
+                if ($newCat === 'training') { $uc = Auth::userById((int) $r['user_id']); $clubId = (int) $uc['club_id']; }
+                else { $clubId = null; $clubAmount = null; }   // rekreacija, rođendan, kvalifikacije: bez kluba i klupskog iznosa
+            }
+            if ($newCat === 'training') { $cid = $clubId ? (int) $clubId : null; $clubAmount = self::clubAlwaysFree($cid) ? 0 : Pricing::training(count($lanes), $minutes, $pv, self::clubTrainingRateCents($cid)); }
             if (Cat::isMatch($r['category'])) $clubAmount = Pricing::match(Db::one('SELECT * FROM clubs WHERE id = ?', [$r['club_id']]), count($lanes), $minutes);
-            Db::update('reservations', ['start_at' => $start, 'end_at' => $end, 'late_change' => $late, 'club_amount_cents' => $clubAmount, 'updated_utc' => Clock::nowUtc()], 'id = ?', [$id]);
+            Db::update('reservations', ['start_at' => $start, 'end_at' => $end, 'late_change' => $late, 'club_amount_cents' => $clubAmount, 'category' => $newCat, 'club_id' => $clubId, 'updated_utc' => Clock::nowUtc()], 'id = ?', [$id]);
             Coverage::plan($id);
             if ($r['user_id']) Coverage::replanUser((int) $r['user_id']);
-            Audit::log('reservation.changed', 'reservation', $id, ['from' => [$r['start_at'], $r['end_at'], $r['lanes']], 'to' => [$start, $end, $lanes]]);
+            Audit::log('reservation.changed', 'reservation', $id, ['from' => [$r['start_at'], $r['end_at'], $r['lanes']], 'to' => [$start, $end, $lanes]] + ($catChanged ? ['category_from' => $r['category'], 'category_to' => $newCat] : []));
         });
         Notify::event('reservation_changed', ['reservation_id' => $id]);
         return self::get($id);
@@ -200,10 +252,15 @@ final class Reservations
         $r0 = self::get($id);
         if (!self::canManage($actor, $r0)) throw new AppError('Nemate ovlaštenje za ovu rezervaciju.', 403);
         $isStaff = Perms::has($actor, 'res.write');
-        if ($kind === 'arena' && !$isStaff) throw new AppError('Nemate ovlaštenje.', 403);
+        $elevated = in_array($actor['role'] ?? null, ['owner', 'manager'], true);
+        if ($kind === 'arena' && !$elevated) throw new AppError('Nemate ovlaštenje.', 403);
         if ($r0['status'] !== 'active') throw new AppError('Rezervacija je već otkazana.');
         if ($r0['processed_utc'] || $r0['attendance'] !== 'pending') throw new AppError('Termin je već evidentiran — otkazivanje nije moguće.');
         if (!$isStaff && $r0['start_at'] <= Clock::nowLocal()) throw new AppError('Termin je već počeo.');
+        if ($isStaff && !$elevated) {
+            $ownRecent = (int) $r0['created_by'] === (int) $actor['id'] && T::minutes($r0['created_utc'], Clock::nowUtc()) <= self::STAFF_SELF_CANCEL_MIN;
+            if (!$ownRecent) throw new AppError('Osoblje može direktno otkazati samo rezervaciju koju je upravo samo napravilo (u prvih ' . self::STAFF_SELF_CANCEL_MIN . ' minuta). Za otkazivanje pošaljite zahtjev menadžeru/vlasniku.', 403);
+        }
         if ($kind === 'arena' && !$reason) throw new AppError('Unesite razlog otkazivanja od strane Arene.');
 
         $bonus = Db::tx(function () use ($id, $kind, $reason, $actor) {
@@ -223,6 +280,48 @@ final class Reservations
         $r = self::get($id);
         Notify::event($r['cancel_kind'] === 'arena' ? 'reservation_cancelled_arena' : 'reservation_cancelled', ['reservation_id' => $id, 'bonus_minutes' => $bonus]);
         return $r;
+    }
+
+    /** Zahtjev osoblja za otkazivanje — čeka odluku menadžera/vlasnika (zaštita od manipulacije stazama). */
+    public static function requestCancel(array $actor, int $id, ?string $reason): array
+    {
+        Perms::require($actor, 'res.write');
+        $r0 = self::get($id);
+        if ($r0['status'] !== 'active') throw new AppError('Rezervacija je već otkazana.');
+        if ($r0['processed_utc'] || $r0['attendance'] !== 'pending') throw new AppError('Termin je već evidentiran — otkazivanje nije moguće.');
+        if (Db::val("SELECT id FROM reservation_cancel_requests WHERE reservation_id = ? AND status = 'pending'", [$id])) throw new AppError('Zahtjev za otkazivanje ovog termina je već na čekanju.');
+        $rid = Db::insert('reservation_cancel_requests', ['reservation_id' => $id, 'requested_by' => (int) $actor['id'], 'reason' => $reason, 'status' => 'pending', 'created_utc' => Clock::nowUtc()]);
+        Audit::log('reservation.cancel_requested', 'reservation', $id, ['request_id' => $rid], $reason);
+        Notify::event('reservation_cancel_request', ['reservation_id' => $id, 'request_id' => $rid]);
+        return self::get($id);
+    }
+
+    /** Zahtjevi za otkazivanje na čekanju — samo menadžer/vlasnik. */
+    public static function listCancelRequests(array $actor): array
+    {
+        if (!in_array($actor['role'] ?? null, ['owner', 'manager'], true)) throw new AppError('Nemate ovlaštenje.', 403);
+        return Db::all("SELECT q.id, q.reservation_id, q.reason, q.created_utc, r.start_at, r.end_at, r.category,
+                TRIM(CONCAT(u.first_name,' ',u.last_name)) who, r.guest_label, TRIM(CONCAT(ru.first_name,' ',ru.last_name)) requested_by_name
+            FROM reservation_cancel_requests q
+            JOIN reservations r ON r.id = q.reservation_id
+            LEFT JOIN users u ON u.id = r.user_id
+            LEFT JOIN users ru ON ru.id = q.requested_by
+            WHERE q.status = 'pending' ORDER BY q.id");
+    }
+
+    /** Odobrenje otkazuje termin (kao da je gost sâm otkazao); odbijanje samo zatvara zahtjev. */
+    public static function decideCancelRequest(array $actor, int $requestId, bool $approve, ?string $reason = null): array
+    {
+        if (!in_array($actor['role'] ?? null, ['owner', 'manager'], true)) throw new AppError('Nemate ovlaštenje.', 403);
+        return Db::tx(function () use ($actor, $requestId, $approve, $reason) {
+            $q = Db::one('SELECT * FROM reservation_cancel_requests WHERE id = ? FOR UPDATE', [$requestId]);
+            if (!$q) throw new AppError('Zahtjev ne postoji.', 404);
+            if ($q['status'] !== 'pending') throw new AppError('Zahtjev je već riješen.');
+            Db::update('reservation_cancel_requests', ['status' => $approve ? 'approved' : 'rejected', 'decided_by' => $actor['id'], 'decided_utc' => Clock::nowUtc(), 'decision_reason' => $reason], 'id = ?', [$requestId]);
+            Audit::log('reservation.cancel_request_' . ($approve ? 'approved' : 'rejected'), 'reservation', (int) $q['reservation_id'], ['request_id' => $requestId], $reason);
+            if ($approve) self::cancel($actor, (int) $q['reservation_id'], 'guest', $q['reason'] ?: 'Odobren zahtjev osoblja za otkazivanje');
+            return ['id' => $requestId];
+        });
     }
 
     public static function markArrived(array $actor, int $id): array
@@ -473,7 +572,8 @@ final class Reservations
             $debt = (int) Db::val("SELECT COALESCE(SUM(amount_cents),0) FROM debts WHERE user_id = ? AND status = 'open'", [$u['id']]);
             if ($debt > 0) $warnings[] = ['kind' => 'debt', 'text' => 'Evidentiran dug: ' . Money::fmt($debt) . ' — provjeriti s gostom.', 'amount_cents' => $debt];
             $ns = (int) Db::val("SELECT COUNT(*) FROM reservations WHERE user_id = ? AND attendance = 'no_show'", [$u['id']]);
-            if ($ns > 0) $warnings[] = ['kind' => 'no_show', 'text' => 'Nedolazaka do sada: ' . $ns];
+            if ($ns >= self::noShowBlacklistThreshold()) $warnings[] = ['kind' => 'blacklist', 'text' => '⚠ Na crnoj listi — ' . $ns . ' nedolazaka do sada.'];
+            elseif ($ns > 0) $warnings[] = ['kind' => 'no_show', 'text' => 'Nedolazaka do sada: ' . $ns];
             if ($u['blocked_utc']) $warnings[] = ['kind' => 'blocked', 'text' => 'Nalog je blokiran.'];
             if ($staff) $out['open_debts'] = Db::all("SELECT id, amount_cents, reason FROM debts WHERE user_id = ? AND status = 'open'", [$u['id']]);
         }
@@ -486,13 +586,24 @@ final class Reservations
         $open = $active && !$r['processed_utc'] && $r['attendance'] !== 'no_show';
         $personal = Cat::isPersonal($r['category']);
         $mine = (int) $r['user_id'] === (int) $actor['id'];
+        $elevated = in_array($actor['role'] ?? null, ['owner', 'manager'], true);
+        $pendingReq = Db::one("SELECT q.id, q.reason, TRIM(CONCAT(ru.first_name,' ',ru.last_name)) requested_by_name FROM reservation_cancel_requests q LEFT JOIN users ru ON ru.id = q.requested_by WHERE q.reservation_id = ? AND q.status = 'pending'", [$id]);
+        $out['pending_cancel_request'] = $pendingReq ? ['id' => (int) $pendingReq['id'], 'reason' => $pendingReq['reason'], 'requested_by' => $pendingReq['requested_by_name']] : null;
         if ($open && $personal && Perms::has($actor, 'res.attendance') && $r['attendance'] === 'pending' && $r['start_at'] <= T::addMin($now, 60)) $a[] = 'arrived';
         if ($open && $personal && Perms::has($actor, 'res.attendance') && $r['attendance'] === 'pending' && $now >= T::addMin($r['start_at'], self::LATE_NO_SHOW_MIN)) $a[] = 'no_show';
         if ($open && $personal && Perms::has($actor, 'cash.collect') && $r['start_at'] <= T::addMin($now, 60)) $a[] = 'settle';
         if ($open && (Perms::has($actor, 'res.write') || ($mine && $r['start_at'] > $now))) $a[] = 'edit';
         if ($open && (Perms::has($actor, 'res.write') || $mine) && $r['end_at'] > $now) $a[] = 'extend';
-        if ($open && $r['attendance'] === 'pending' && (Perms::has($actor, 'res.write') || ($mine && $r['start_at'] > $now))) $a[] = 'cancel';
-        if ($open && $r['attendance'] === 'pending' && Perms::has($actor, 'res.write')) $a[] = 'cancel_arena';
+        if ($open && $r['attendance'] === 'pending' && !$pendingReq) {
+            if (Perms::has($actor, 'res.write')) {
+                if ($elevated) { $a[] = 'cancel'; $a[] = 'cancel_arena'; }
+                else {
+                    $ownRecent = (int) $r['created_by'] === (int) $actor['id'] && T::minutes($r['created_utc'], Clock::nowUtc()) <= self::STAFF_SELF_CANCEL_MIN;
+                    $a[] = $ownRecent ? 'cancel' : 'request_cancel';
+                }
+            } elseif ($mine && $r['start_at'] > $now) $a[] = 'cancel';
+        }
+        if ($pendingReq && $elevated) $a[] = 'decide_cancel_request';
         if ($active && $personal && !$open && Perms::has($actor, 'cash.correct')) $a[] = 'reopen';
         $out['actions'] = $a;
         return $out;

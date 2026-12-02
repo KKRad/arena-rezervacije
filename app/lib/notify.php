@@ -18,8 +18,11 @@ final class HttpChannel implements Channel
         $ctx = stream_context_create(['http' => ['method' => 'POST', 'timeout' => 15, 'ignore_errors' => true,
             'header' => "Content-Type: application/json\r\nAuthorization: " . ($this->c['auth_header'] ?? '') . "\r\n", 'content' => $payload]]);
         $res = @file_get_contents($this->c['url'], false, $ctx);
-        $hdr = function_exists('http_get_last_response_headers') ? (http_get_last_response_headers() ?? []) : [];
-        $code = isset($hdr[0]) && preg_match('/\s(\d{3})\s/', $hdr[0], $m) ? (int) $m[1] : 0;
+        // http_get_last_response_headers() ne postoji u svim PHP build-ovima (npr. CloudLinux alt-php) iako je verzija 8.3+ —
+        // zato se oslanjamo na $http_response_header, koji PHP uvijek postavlja u lokalni opseg nakon file_get_contents poziva.
+        $hdr = isset($http_response_header) ? $http_response_header : [];
+        $code = 0;
+        foreach ($hdr as $hline) { if (preg_match('#^HTTP/\S+\s+(\d{3})#', (string) $hline, $m)) { $code = (int) $m[1]; } }
         if ($res === false || $code < 200 || $code >= 300) throw new RuntimeException('HTTP ' . $code . ': ' . substr((string) $res, 0, 200));
         return substr((string) $res, 0, 180);
     }
@@ -73,10 +76,13 @@ final class Notify
         'reservation_cancelled_arena' => 'Otkazivanje od strane Arene', 'monthly_request' => 'Zahtjev za mjesečnu', 'monthly_activated' => 'Aktivirana mjesečna',
         'monthly_expiring' => 'Mjesečna ističe za 3 dana', 'monthly_expired' => 'Mjesečna istekla', 'series_request' => 'Zahtjev za stalni termin',
         'series_decided' => 'Odluka o stalnom terminu', 'series_conflict' => 'Konflikt stalnog termina', 'payment_corrected' => 'Ispravka naplate',
-        'debt_forgiven' => 'Oprost duga', 'unprocessed' => 'Neobrađen termin (1 h nakon kraja)',
+        'debt_forgiven' => 'Oprost duga', 'unprocessed' => 'Neobrađen termin (odmah, ponavlja se na 15 min)',
+        'reservation_cancel_request' => 'Zahtjev osoblja za otkazivanje', 'series_reminder' => 'Podsjetnik — fiksni termin sutra',
+        'membership_activated' => 'Aktivirana članarina', 'membership_expiring' => 'Članarina ističe za 3 dana', 'membership_expired' => 'Članarina istekla',
     ];
     /** Tipovi koji se uvijek šalju gostu (ako ima telefon). */
-    private const TO_GUEST = ['reservation_created', 'reservation_changed', 'reservation_cancelled', 'reservation_cancelled_arena', 'monthly_activated', 'monthly_expiring', 'monthly_expired', 'series_decided'];
+    private const TO_GUEST = ['reservation_created', 'reservation_changed', 'reservation_cancelled', 'reservation_cancelled_arena', 'monthly_activated', 'monthly_expiring', 'monthly_expired', 'series_decided', 'series_reminder',
+        'membership_activated', 'membership_expiring', 'membership_expired'];
 
     public static function channel(string $name): ?Channel
     {
@@ -113,6 +119,7 @@ final class Notify
         if ($r && $r['user_id']) $guest = Auth::userById((int) $r['user_id']);
         if (isset($d['user_id'])) $guest = Auth::userById((int) $d['user_id']);
         $name = $guest ? trim($guest['first_name'] . ' ' . $guest['last_name']) : '';
+        if ($name === '' && $r && !empty($r['guest_label'])) $name = (string) $r['guest_label'];
         switch ($type) {
             case 'reservation_created':
                 $guestBody = 'Arena Bakarni: rezervacija potvrđena — ' . self::resText($r) . '.';
@@ -166,17 +173,46 @@ final class Notify
                 $key .= ':' . $d['debt_id']; break;
             case 'unprocessed':
                 $staffBody = 'Neobrađen termin: ' . self::resText($r) . ($name ? " ($name)" : '') . ' — nije evidentiran ishod/pokriće.';
-                $key .= ':' . $r['id']; break;
+                // Namjerno BEZ konačnog ključa po rezervaciji — ponavlja se na svakih 15 min (vremenska kutija) dok se ne obradi,
+                // jer ovo osoblje mora riješiti odmah (nenaplaćen termin), ne jednokratni podsjetnik.
+                $key .= ':' . $r['id'] . ':' . intdiv((int) Clock::now()->getTimestamp(), 900);
+                break;
+            case 'reservation_cancel_request':
+                $req = Db::one('SELECT q.*, TRIM(CONCAT(ru.first_name,\' \',ru.last_name)) requested_by_name FROM reservation_cancel_requests q LEFT JOIN users ru ON ru.id = q.requested_by WHERE q.id = ?', [$d['request_id']]);
+                $staffBody = 'Zahtjev za otkazivanje (' . ($req['requested_by_name'] ?? '') . '): ' . self::resText($r) . ($name ? " — $name" : '') . ($req && $req['reason'] ? '. Razlog: ' . $req['reason'] : '');
+                $key .= ':' . $d['request_id']; break;
+            case 'series_reminder':
+                $staffBody = $d['staff_fallback'] ?? null;
+                $guestBody = $d['guest_text'] ?? null;
+                $key .= ':' . $r['id'] . ':' . substr($r['start_at'], 0, 10); break;
+            case 'membership_activated':
+                $m = Db::one('SELECT * FROM club_memberships WHERE id = ?', [$d['membership_id']]);
+                $guestBody = 'Arena Bakarni: članarina aktivirana do ' . T::humanDate(T::addDays($m['end_date'], -1)) . '.';
+                $key .= ':' . $d['membership_id']; break;
+            case 'membership_expiring':
+                $guestBody = 'Arena Bakarni: članarina ističe ' . T::humanDate($d['end_date']) . '. Produženje zatražite na šanku.';
+                $staffBody = "Članarina ističe za 3 dana: $name";
+                $key .= ':' . $d['membership_id']; break;
+            case 'membership_expired':
+                $guestBody = 'Arena Bakarni: članarina je istekla. Produženje zatražite na šanku.';
+                $staffBody = "Članarina istekla: $name";
+                $key .= ':' . $d['membership_id']; break;
             default: return;
         }
-        $guestChannel = Settings::get('guest_channel', 'sms');
-        if ($guestBody && $guest && $guest['phone'] && in_array($type, self::TO_GUEST, true)) self::direct($type, $guestChannel, $guest['phone'], $guestBody, $key . ':g');
+        if ($guestBody && $guest && in_array($type, self::TO_GUEST, true)) {
+            if (!empty($guest['telegram_chat_id'])) self::direct($type, 'telegram', (string) $guest['telegram_chat_id'], $guestBody, $key . ':g');
+            elseif ($guest['phone']) self::direct($type, Settings::get('guest_channel', 'sms'), $guest['phone'], $guestBody, $key . ':g');
+        }
         if ($staffBody) {
             foreach (Db::all('SELECT * FROM notification_recipients WHERE active = 1') as $rc) {
                 $types = json_decode($rc['types'], true) ?: [];
                 if (!in_array($type, $types, true)) continue;
                 $to = $rc['channel'] === 'email' ? $rc['email'] : $rc['phone'];
                 if ($to) self::direct($type, $rc['channel'], $to, $staffBody, $key . ':r' . $rc['id'], 'Arena Bakarni — ' . (self::TYPES[$type] ?? $type));
+            }
+            // Svo osoblje/vlasnik/menadžer koji su povezali Telegram dobijaju SVE obavijesti o rezervacijama i zahtjevima, bez posebnog podešavanja.
+            foreach (Db::all("SELECT id, telegram_chat_id FROM users WHERE role IN ('owner','manager','staff') AND telegram_chat_id IS NOT NULL") as $su) {
+                self::direct($type, 'telegram', (string) $su['telegram_chat_id'], $staffBody, $key . ':tg' . $su['id']);
             }
         }
     }
@@ -218,10 +254,11 @@ final class Notify
 
 final class Jobs
 {
+    /** Podsjeća osoblje ODMAH čim termin završi neobrađen, pa se ponavlja na svakih 15 min (vidi Notify::event) dok se ne obradi. */
     public static function unprocessedReminders(): int
     {
         $n = 0;
-        foreach (Db::all("SELECT id FROM reservations WHERE status = 'active' AND processed_utc IS NULL AND category IN ('recreation','monthly','birthday') AND end_at <= ? AND end_at >= ?", [T::addMin(Clock::nowLocal(), -60), T::fmt(Clock::now()->modify('-3 days'))]) as $r) {
+        foreach (Db::all("SELECT id FROM reservations WHERE status = 'active' AND processed_utc IS NULL AND category IN ('recreation','monthly','birthday') AND end_at <= ? AND end_at >= ?", [Clock::nowLocal(), T::fmt(Clock::now()->modify('-30 days'))]) as $r) {
             Notify::event('unprocessed', ['reservation_id' => (int) $r['id']]); $n++;
         }
         return $n;
@@ -243,13 +280,48 @@ final class Jobs
         }
         return $n;
     }
+    /** Isto kao monthlyReminders(), za članarine (npr. Arena Pomladak). */
+    public static function membershipReminders(): int
+    {
+        $n = 0;
+        $today = Clock::today();
+        foreach (Db::all("SELECT * FROM club_memberships WHERE status = 'active' AND end_date = ?", [T::addDays($today, 3)]) as $p) {
+            if (Db::val('SELECT id FROM club_memberships WHERE user_id = ? AND start_date > ?', [$p['user_id'], $p['start_date']])) continue;
+            Notify::event('membership_expiring', ['user_id' => (int) $p['user_id'], 'membership_id' => (int) $p['id'], 'end_date' => T::addDays($p['end_date'], -1)]); $n++;
+        }
+        foreach (Db::all("SELECT * FROM club_memberships WHERE status = 'active' AND end_date <= ?", [$today]) as $p) {
+            Db::update('club_memberships', ['status' => 'ended', 'ended_reason' => 'Istekla'], 'id = ?', [$p['id']]);
+            if (!Db::val('SELECT id FROM club_memberships WHERE user_id = ? AND start_date >= ? AND id <> ?', [$p['user_id'], $p['end_date'], $p['id']])) {
+                Notify::event('membership_expired', ['user_id' => (int) $p['user_id'], 'membership_id' => (int) $p['id']]); $n++;
+            }
+        }
+        return $n;
+    }
+    /** Dan prije fiksnog (stalnog) termina: podsjetnik igraču da otkaže ako ne dolazi na trening. */
+    public static function seriesReminders(): int
+    {
+        $n = 0;
+        $tomorrow = T::addDays(Clock::today(), 1);
+        foreach (Db::all("SELECT * FROM reservations WHERE source = 'series' AND status = 'active' AND DATE(start_at) = ?", [$tomorrow]) as $r) {
+            $guest = $r['user_id'] ? Auth::userById((int) $r['user_id']) : null;
+            $when = T::humanDate($r['start_at']) . ' u ' . T::hm($r['start_at']) . 'h';
+            $guestText = $guest ? 'Arena Bakarni: podsjetnik — sutra (' . $when . ') imate fiksni termin. Ako ne dolazite, OTKAŽITE rezervaciju u aplikaciji (Moj nalog) da staza ostane slobodna.' : null;
+            $staffFallback = (!$guest || (empty($guest['telegram_chat_id']) && empty($guest['phone']))) ? ('Fiksni termin sutra (' . $when . ')' . ($guest ? ' — ' . trim($guest['first_name'] . ' ' . $guest['last_name']) : '') . ' — igrač nije dostupan ni na jednom kanalu, provjerite ručno dolazi li.') : null;
+            if ($guestText || $staffFallback) { Notify::event('series_reminder', ['reservation_id' => (int) $r['id'], 'guest_text' => $guestText, 'staff_fallback' => $staffFallback]); $n++; }
+        }
+        return $n;
+    }
+
     public static function all(): array
     {
         $out = [];
         $out['club_processed'] = Reservations::autoProcessClub();
+        $out['series_pruned'] = Series::prune();
         $out['series'] = Series::materialize(T::addDays(Clock::today(), (int) Settings::get('series_window_days', '56')));
         $out['unprocessed'] = self::unprocessedReminders();
         $out['monthly'] = self::monthlyReminders();
+        $out['membership'] = self::membershipReminders();
+        $out['series_reminders'] = self::seriesReminders();
         $out['outbox'] = Notify::work();
         return $out;
     }

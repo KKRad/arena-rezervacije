@@ -13,7 +13,7 @@ a { color: var(--navy-2); }
 button, input, select, textarea { font: inherit; color: inherit; }
 [hidden] { display: none !important; }
 
-.rs-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px; background: var(--ink); color: #fff; position: sticky; top: 0; z-index: 20; }
+.rs-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: calc(8px + env(safe-area-inset-top)) 16px 8px; background: var(--ink); color: #fff; position: sticky; top: 0; z-index: 20; }
 .rs-brand img { height: 36px; width: auto; display: block; }
 .rs-nav { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
 .rs-nav a { color: rgba(255,255,255,.85); text-decoration: none; padding: 6px 10px; border-radius: 8px; font-size: 14px; }
@@ -32,6 +32,7 @@ h3 { font-size: 15px; margin: 12px 0 6px; }
 .btn.danger { color: var(--bad); border-color: rgba(198,40,40,.4); }
 .btn.sm { padding: 4px 8px; min-height: 30px; font-size: 13px; }
 .btn[disabled] { opacity: .45; cursor: not-allowed; }
+.btn.accent[disabled] { background: #ddd; color: #888; border-color: #ddd; }
 .btns { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; }
@@ -91,7 +92,7 @@ table.t td.num, table.t th.num { text-align: right; white-space: nowrap; }
 .blk.mine { outline: 3px solid var(--orange); outline-offset: -3px; }
 .blk.st-cancelled { opacity: .35; background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.35) 0 4px, transparent 4px 8px) !important; }
 .blk.st-no_show { opacity: .55; }
-.blk.st-done { background: var(--ok) !important; }
+.blk.st-done { background: var(--ok) !important; border: 3px solid var(--cat, transparent); box-sizing: border-box; }
 .blk .badge { position: absolute; top: 1px; right: 2px; font-size: 10px; background: rgba(0,0,0,.35); border-radius: 4px; padding: 0 3px; }
 .blk.ev { opacity: .92; }
 .blk.trn-open { opacity: .55; background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.4) 0 5px, transparent 5px 10px) !important; }
@@ -129,3 +130,72 @@ table.t td.num, table.t th.num { text-align: right; white-space: nowrap; }
 .list-plain li { padding: 6px 0; border-bottom: 1px solid var(--line); }
 .big-q { font-size: 17px; font-weight: 700; margin: 8px 0; }
 .rs-proba { background: #ffde59; color: #3a2a00; text-align: center; font-size: 13px; font-weight: 600; padding: 4px 12px; }
+
+/* ---------- telefon: dodir, zaglavlje, forme ---------- */
+button, a, .cal-col { touch-action: manipulation; -webkit-tap-highlight-color: rgba(255,138,31,.18); }
+body.modal-open { overflow: hidden; }
+.rs-toast { bottom: calc(16px + env(safe-area-inset-bottom)); }
+.rs-main { padding-bottom: calc(80px + env(safe-area-inset-bottom)); }
+@media (max-width: 759px) {
+  :root { --row: 20px; }
+  /* zaglavlje u jednom redu */
+  .rs-top { gap: 8px; padding: calc(6px + env(safe-area-inset-top)) 12px 6px; }
+  .rs-brand img { height: 28px; }
+  .rs-nav { flex-wrap: nowrap; gap: 0; }
+  .rs-nav a { padding: 9px 7px; font-size: 13px; white-space: nowrap; }
+  .rs-main { padding: 8px 14px calc(80px + env(safe-area-inset-bottom)); }
+  h1 { font-size: 20px; margin: 4px 0 6px; }
+  /* polja: 16 px sprječava automatsko uvećavanje na iPhoneu, 44 px je prst */
+  input:not([type=checkbox]):not([type=radio]), select, textarea { font-size: 16px; }
+  .field input:not([type=checkbox]):not([type=radio]), .field select, .cal-bar input[type=date] { min-height: 44px; }
+  .field input[type=checkbox], .field input[type=radio], label input[type=checkbox], label input[type=radio] { width: 20px; height: 20px; vertical-align: -5px; }
+  .btn { min-height: 44px; padding: 8px 14px; }
+  .btn.sm { min-height: 40px; padding: 6px 12px; font-size: 14px; }
+  .chip { min-height: 44px; min-width: 52px; font-size: 15px; }
+  .tabs button { min-height: 40px; padding: 6px 14px; flex: 0 0 auto; white-space: nowrap; }
+  /* administracija: stalno vidljivo dugme „☰ Meni“ ispod zaglavlja; odjeljci se otvaraju kao mreža dugmadi */
+  .amenu { display: block; position: sticky; top: var(--top-h, 48px); z-index: 15; background: var(--paper); margin: -8px -14px 10px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+  #amenu-btn { width: 100%; justify-content: flex-start; background: var(--navy); color: #fff; border-color: var(--navy); font-weight: 700; min-height: 48px; font-size: 16px; }
+  .amenu-ico { font-size: 18px; line-height: 1; }
+  .amenu-cur { font-weight: 400; opacity: .85; margin-left: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .amenu-cur:not(:empty)::before { content: '· '; }
+  .amenu-arr { margin-left: auto; padding-left: 8px; transition: transform .15s; }
+  #app.amenu-open .amenu-arr { transform: rotate(180deg); }
+  #app > #atabs { display: none; }
+  #app.amenu-open > #atabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0 0 14px; }
+  #app.amenu-open > #atabs button { border-radius: 10px; min-height: 50px; white-space: normal; text-align: left; padding: 8px 12px; font-size: 15px; line-height: 1.2; }
+  body[data-page=admin] .cal-head { top: calc(var(--top-h, 48px) + var(--amenu-h, 0px)); }
+  /* Pregled: zbijenije kartice s brojevima i tri dugmeta (+ Rezervacija / Rođendan / Utakmica) u jednom redu */
+  .dash { gap: 6px; }
+  .dash .card { padding: 8px 10px; }
+  .dash .kpi { font-size: 19px; }
+  #aview > .btns:has(#newres) .btn { flex: 1 1 0; padding-inline: 6px; white-space: nowrap; }
+  /* kalendar */
+  .cal-bar { gap: 6px; }
+  .cal-bar .date-title { flex: 1 0 100%; font-size: 17px; }
+  .cal-bar input[type=date] { flex: 1 1 140px; min-width: 0; }
+  .cal-bar .tabs { flex: 0 0 auto; }
+  .cal-time { font-size: 11px; }
+  .blk { font-size: 11px; }
+  .pos { font-size: 11px; }
+  .legend { font-size: 12px; }
+  /* modal kao ladica pri dnu ekrana; dugme za potvrdu ostaje na vidiku */
+  .rs-modal { align-items: flex-end; padding: 0; }
+  .rs-modal .box { width: 100%; max-height: 92dvh; overflow-y: auto; overscroll-behavior: contain; border-radius: 18px 18px 0 0; padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); animation: rs-up .18s ease-out; }
+  /* X uvijek na vidiku: u panelu je fiksiran u gornjem desnom uglu (ispod trake stanja na iPhoneu), u ladici ostaje zalijepljen pri vrhu */
+  .rs-panel > .close { position: fixed; top: calc(8px + env(safe-area-inset-top)); right: 12px; z-index: 45; float: none; min-width: 48px; min-height: 48px; font-size: 18px; background: #fff; border: 1px solid var(--line); box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+  .rs-modal .box > .close { position: sticky; top: 0; z-index: 3; float: right; min-width: 48px; min-height: 48px; font-size: 18px; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+  .rs-modal .box > .btns:last-child { position: sticky; bottom: calc(-16px - env(safe-area-inset-bottom)); background: #fff; padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); margin-top: 6px; box-shadow: 0 -8px 10px -8px rgba(0,0,0,.18); }
+  .rs-modal .box > .btns:last-child .btn { flex: 1 1 0; min-height: 48px; }
+  .rs-panel > h3:first-child { padding-right: 56px; min-height: 40px; }
+  .rs-panel { width: 100vw; padding: calc(14px + env(safe-area-inset-top)) 16px calc(40px + env(safe-area-inset-bottom)); overscroll-behavior: contain; }
+  .kv { grid-template-columns: 96px 1fr; }
+}
+.amenu { display: none; }
+@media (max-width: 759px) { .amenu { display: block; } }
+@media (max-width: 370px) {
+  .rs-brand img { height: 24px; }
+  .rs-nav a { padding: 9px 5px; font-size: 12.5px; }
+}
+@keyframes rs-up { from { transform: translateY(24px); opacity: .6; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .rs-modal .box { animation: none; } }

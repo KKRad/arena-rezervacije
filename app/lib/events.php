@@ -150,6 +150,35 @@ final class Events
         Audit::log('event.entry_removed', 'event', $en['event_id'], $en);
     }
 
+    /**
+     * Javni raspored kvalifikacija za stranicu „Najavljeni igrači“ na glavnom sajtu: od danas do 60 dana unaprijed.
+     * Izvori: upisani igrači u kvalifikacijama (event_entries) i rezervacije vrste „Kvalifikacije“ (ime gosta).
+     * Prošli dani se ne vraćaju, pa ih stranica automatski više ne prikazuje.
+     */
+    public static function najave(): array
+    {
+        $from = Clock::today() . ' 00:00:00'; $to = T::addDays(Clock::today(), 60) . ' 00:00:00';
+        $out = []; $seen = [];
+        $add = function (string $name, string $start) use (&$out, &$seen) {
+            $name = trim(preg_replace('/\s+/u', ' ', $name));
+            if (mb_strlen($name) < 2) return;
+            $name = mb_substr($name, 0, 80);
+            $k = mb_strtolower($name) . '|' . substr($start, 0, 16);
+            if (isset($seen[$k])) return;
+            $seen[$k] = true;
+            $out[] = ['kind' => 'igrac', 'name' => $name, 'date' => substr($start, 0, 10), 'time' => substr($start, 11, 5)];
+        };
+        foreach (Db::all("SELECT e.start_at, e.player_name FROM event_entries e JOIN events v ON v.id = e.event_id
+            WHERE v.kind = 'qualification' AND v.status = 'active' AND e.start_at >= ? AND e.start_at < ? ORDER BY e.start_at", [$from, $to]) as $r) $add((string) $r['player_name'], $r['start_at']);
+        foreach (Db::all("SELECT r.start_at, r.guest_label, u.first_name, u.last_name FROM reservations r LEFT JOIN users u ON u.id = r.user_id
+            WHERE r.category = 'qualification' AND r.status = 'active' AND r.start_at >= ? AND r.start_at < ? ORDER BY r.start_at", [$from, $to]) as $r) {
+            $who = trim(($r['first_name'] ?? '') . ' ' . ($r['last_name'] ?? ''));
+            $add($who !== '' ? $who : (string) ($r['guest_label'] ?? ''), $r['start_at']);
+        }
+        usort($out, fn($a, $b) => strcmp($a['date'] . $a['time'], $b['date'] . $b['time']));
+        return ['najave' => $out, 'od' => Clock::today()];
+    }
+
     public static function list(string $from, string $to): array
     {
         return Db::all("SELECT id, kind, title, start_at, end_at, status, signup_phone FROM events WHERE start_at >= ? AND start_at < ? ORDER BY start_at", [$from . ' 00:00:00', T::addDays($to, 1) . ' 00:00:00']);

@@ -10,14 +10,32 @@ final class Clubs
         foreach ($rows as &$c) $c['members'] = (int) Db::val('SELECT COUNT(*) FROM users WHERE club_id = ?', [$c['id']]);
         return $rows;
     }
+    /** Članovi kluba sa statusom članarine (za brz uvid i produženje bez ulaska u profil svakog gosta). */
+    public static function members(int $clubId): array
+    {
+        $club = Db::one('SELECT membership_cents, membership_days FROM clubs WHERE id = ?', [$clubId]);
+        $hasMembership = $club && $club['membership_cents'] !== null;
+        $rows = Db::all('SELECT id, first_name, last_name, phone FROM users WHERE club_id = ? ORDER BY last_name, first_name', [$clubId]);
+        return array_map(function ($u) use ($hasMembership, $club) {
+            $m = $hasMembership ? Membership::current((int) $u['id']) : null;
+            return ['id' => (int) $u['id'], 'first_name' => $u['first_name'], 'last_name' => $u['last_name'], 'phone' => $u['phone'], 'phone_pretty' => Phone::pretty($u['phone']),
+                'membership' => $hasMembership ? ['amount_cents' => (int) $club['membership_cents'], 'days' => (int) $club['membership_days'], 'current' => $m] : null];
+        }, $rows);
+    }
+
     public static function save(array $actor, array $in): array
     {
         Perms::require($actor, 'clubs.manage');
         $mode = ($in['match_price_mode'] ?? 'lane_hour') === 'fixed' ? 'fixed' : 'lane_hour';
         $email = str_opt($in, 'email', 190);
         if ($email && !filter_var($email, FILTER_VALIDATE_EMAIL)) throw new AppError('Neispravan email kluba.');
+        $trainRate = str_opt($in, 'training_lane_hour', 20);
+        $memberFee = str_opt($in, 'membership_fee', 20);
         $row = ['name' => str_req($in, 'name', 120), 'short' => str_req($in, 'short', 20), 'email' => $email, 'match_price_mode' => $mode,
             'match_fixed_cents' => Money::parse((string) ($in['match_fixed'] ?? '0')), 'match_lane_hour_cents' => Money::parse((string) ($in['match_lane_hour'] ?? '10')),
+            'training_lane_hour_cents' => $trainRate !== null && $trainRate !== '' ? Money::parse($trainRate) : null,
+            'membership_cents' => $memberFee !== null && $memberFee !== '' ? Money::parse($memberFee) : null,
+            'membership_days' => max(1, (int) ($in['membership_days'] ?? 30)),
             'free_training' => empty($in['free_training']) ? 0 : 1];
         if (!empty($in['id'])) {
             Db::update('clubs', $row, 'id = ?', [(int) $in['id']]);
@@ -37,6 +55,63 @@ final class Clubs
         $old = Db::val('SELECT club_id FROM users WHERE id = ?', [$userId]);
         Db::update('users', ['club_id' => $clubId, 'updated_utc' => Clock::nowUtc()], 'id = ?', [$userId]);
         Audit::log('user.club', 'user', $userId, ['from' => $old, 'to' => $clubId]);
+    }
+}
+
+/** Članarina za djecu (npr. Arena Pomladak): fiksan iznos/trajanje po klubu, odvojeno od mjesečne/bonus sati. */
+final class Membership
+{
+    public static function on(int $userId, string $date): ?array
+    {
+        return Db::one('SELECT * FROM club_memberships WHERE user_id = ? AND start_date <= ? AND end_date > ? ORDER BY id DESC LIMIT 1', [$userId, $date, $date]);
+    }
+    public static function current(int $userId): ?array { return self::on($userId, Clock::today()); }
+    public static function latest(int $userId): ?array { return Db::one('SELECT * FROM club_memberships WHERE user_id = ? ORDER BY end_date DESC, id DESC LIMIT 1', [$userId]); }
+
+    /** @param ?string $start Datum početka perioda; prazno = danas. Mora biti danas ili ranije (unos postojećeg člana). */
+    public static function activationPreview(int $userId, array $club, ?string $start = null): array
+    {
+        $start = self::resolveStart($start);
+        $cur = self::on($userId, $start);
+        $end = T::addDays($start, (int) $club['membership_days']);
+        return ['start' => $start, 'last_day' => T::addDays($end, -1), 'amount_cents' => (int) $club['membership_cents'],
+            'current' => $cur ? ['last_day' => T::addDays($cur['end_date'], -1), 'lost_days' => (int) (T::minutes($start . ' 12:00:00', $cur['end_date'] . ' 12:00:00') / 1440)] : null];
+    }
+
+    private static function resolveStart(?string $start): string
+    {
+        $today = Clock::today();
+        if ($start === null || $start === '') return $today;
+        if (!T::validDate($start)) throw new AppError('Neispravan datum početka.');
+        if ($start > $today) throw new AppError('Datum početka ne može biti u budućnosti.');
+        return $start;
+    }
+
+    public static function activate(int $userId, array $by, bool $confirmEarly = false, ?string $start = null): array
+    {
+        $u = Db::one('SELECT * FROM users WHERE id = ?', [$userId]);
+        if (!$u || !$u['club_id']) throw new AppError('Korisnik nije član kluba.', 404);
+        $club = Db::one('SELECT * FROM clubs WHERE id = ?', [$u['club_id']]);
+        if (!$club || $club['membership_cents'] === null) throw new AppError('Ovaj klub nema podešenu članarinu (Klubovi → Uredi).', 400);
+        $start = self::resolveStart($start);
+        $pre = self::activationPreview($userId, $club, $start);
+        if ($pre['current'] && !$confirmEarly) {
+            throw new AppError('Korisnik ima aktivnu članarinu do ' . T::humanDate($pre['current']['last_day']) . ' Novi period bi trajao od ' . T::humanDate($pre['start']) . ' do ' . T::humanDate($pre['last_day'])
+                . ' — preostalih ' . $pre['current']['lost_days'] . ' dana prethodnog perioda NE prelazi u novi. Potvrdite produženje.', 409, ['preview' => $pre, 'needs_confirm' => true]);
+        }
+        return Db::tx(function () use ($userId, $by, $club, $start) {
+            $u = Db::one('SELECT * FROM users WHERE id = ? FOR UPDATE', [$userId]);
+            if (!$u) throw new AppError('Korisnik ne postoji.', 404);
+            $payDay = DayClose::paymentDayFor($start);
+            $cur = self::on($userId, $start);
+            if ($cur) Db::update('club_memberships', ['end_date' => $start, 'status' => 'ended', 'ended_reason' => 'Novi period od ' . T::humanDate($start)], 'id = ?', [$cur['id']]);
+            $payId = Db::insert('payments', ['business_day' => $payDay, 'user_id' => $userId, 'kind' => 'monthly', 'category' => 'membership', 'amount_cents' => (int) $club['membership_cents'], 'created_by' => $by['id'], 'created_utc' => Clock::nowUtc()]);
+            $end = T::addDays($start, (int) $club['membership_days']);
+            $id = Db::insert('club_memberships', ['user_id' => $userId, 'club_id' => $club['id'], 'amount_cents' => (int) $club['membership_cents'], 'start_date' => $start, 'end_date' => $end, 'payment_id' => $payId, 'created_by' => $by['id'], 'created_utc' => Clock::nowUtc()]);
+            Audit::log('membership.activated', 'user', $userId, ['membership_id' => $id, 'club_id' => $club['id'], 'start' => $start, 'end' => $end, 'amount' => (int) $club['membership_cents']]);
+            Notify::event('membership_activated', ['user_id' => $userId, 'membership_id' => $id]);
+            return Db::one('SELECT * FROM club_memberships WHERE id = ?', [$id]);
+        });
     }
 }
 
@@ -209,6 +284,49 @@ final class Series
     }
 
     /**
+     * Do kog datuma kalendar smije upisivati pojave stalnih termina: traženi datum, najmanje 14 dana unaprijed, a najviše
+     * klizni prozor (series_window_days, kao i cron). Bez gornje granice bi javni zahtjev za npr. 2099-12-31 (bez prijave)
+     * upisao desetke godina termina u bazu i satima zauzeo server.
+     */
+    public static function horizon(string $requested): string
+    {
+        $today = Clock::today();
+        $max = T::addDays($today, max(14, (int) Settings::get('series_window_days', '56')));
+        return min($max, max($requested, T::addDays($today, 14)));
+    }
+
+    /**
+     * Fiksni termini postoje samo do kraja sezone treninga i najviše do kliznog prozora (kao cron).
+     * Briše neobrađene pojave poslije te granice (npr. višak koji je upisao stari kalendar za daleke datume,
+     * ili termine poslije skraćene sezone). Ne dira pojave s evidentiranim dolaskom, naplatom, otkazom
+     * ni stazu koju je član kluba preuzeo. Poziva ga cron; ponovljeno pokretanje je bezopasno.
+     */
+    public static function prune(): int
+    {
+        $cut = self::horizon('9999-12-31');
+        $season = Settings::get('training_season_until');
+        if ($season && $season < $cut) $cut = $season;
+        $ids = array_map('intval', array_column(Db::all("SELECT r.id FROM reservations r
+            WHERE r.source = 'series' AND r.occurrence_date > ? AND r.status = 'active' AND r.attendance = 'pending' AND r.processed_utc IS NULL
+              AND NOT EXISTS (SELECT 1 FROM reservation_lanes l WHERE l.reservation_id = r.id AND l.claimed_by_user_id IS NOT NULL)
+              AND NOT EXISTS (SELECT 1 FROM charges c WHERE c.reservation_id = r.id)
+              AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.reservation_id = r.id)", [$cut]), 'id'));
+        foreach (array_chunk($ids, 200) as $chunk) {
+            $in = implode(',', $chunk);
+            Db::tx(function () use ($in) {
+                Db::q("DELETE FROM lane_slots WHERE reservation_id IN ($in)");
+                Db::q("DELETE FROM hour_allocations WHERE reservation_id IN ($in)");
+                Db::q("DELETE FROM reservation_lanes WHERE reservation_id IN ($in)");
+                Db::q("DELETE FROM reservations WHERE id IN ($in)");
+            });
+        }
+        Db::q("DELETE FROM series_exceptions WHERE date > ? AND reason = 'Konflikt pri upisu — nema dovoljno slobodnih staza'", [$cut]);
+        Db::q('UPDATE recurring_series SET materialized_to = ? WHERE materialized_to > ?', [$cut, $cut]);
+        if ($ids) Audit::log('series.pruned', 'series', null, ['count' => count($ids), 'after' => $cut]);
+        return count($ids);
+    }
+
+    /**
      * Upis pojava kao stvarnih rezervacija do $until (klizni prozor + traženi datum u kalendaru).
      * Željena staza zauzeta → druga slobodna. Nema mjesta → izuzetak s razlogom + obavijest.
      */
@@ -219,6 +337,9 @@ final class Series
         foreach ($list as $s) {
             $from = $s['materialized_to'] ? T::addDays($s['materialized_to'], 1) : $s['valid_from'];
             $to = $s['valid_to'] && $s['valid_to'] < $until ? $s['valid_to'] : $until;
+            // Stalni termini traju do kraja sezone treninga (Administracija → Cijene); produženjem sezone cron nastavlja dalje.
+            $season = Settings::get('training_season_until');
+            if ($season && $season < $to) $to = $season;
             $d = $from;
             $shift = ((int) $s['weekday'] - T::weekday($d) + 7) % 7;
             $d = T::addDays($d, $shift);
@@ -239,8 +360,10 @@ final class Series
                     }
                     $lanes = array_slice($order, 0, (int) $s['lane_count']); sort($lanes);
                     $pv = Pricing::current();
+                    $cid = (int) $s['club_id'];
+                    $clubAmount = Reservations::clubAlwaysFree($cid) ? 0 : Pricing::training(count($lanes), (int) $s['minutes'], $pv, Reservations::clubTrainingRateCents($cid));
                     $id = Db::insert('reservations', ['user_id' => $s['requested_by'], 'category' => 'training', 'club_id' => $s['club_id'], 'start_at' => $ss, 'end_at' => $se, 'source' => 'series', 'series_id' => $s['id'], 'occurrence_date' => $d,
-                        'price_version_id' => $pv['id'], 'club_amount_cents' => Pricing::training(count($lanes), (int) $s['minutes'], $pv), 'created_utc' => Clock::nowUtc()]);
+                        'price_version_id' => $pv['id'], 'club_amount_cents' => $clubAmount, 'created_utc' => Clock::nowUtc()]);
                     foreach ($lanes as $l) Db::insert('reservation_lanes', ['reservation_id' => $id, 'lane_id' => $l]);
                     Availability::occupy($lanes, $ss, $se, $id);
                     return 1;

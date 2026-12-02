@@ -7,7 +7,7 @@ final class Calendar
     public static function day(string $date, string $mode, ?array $viewer = null): array
     {
         if (!T::validDate($date)) throw new AppError('Neispravan datum.');
-        Series::materialize(max($date, T::addDays(Clock::today(), 14)));
+        Series::materialize(Series::horizon($date));
         $from = $date . ' 00:00:00'; $to = T::addDays($date, 1) . ' 00:00:00';
         $blocks = [];
         $staff = $mode === 'staff';
@@ -41,8 +41,8 @@ final class Calendar
                 }, $b['lanes']);
                 $b['claimable'] = $canClaim;
             }
+            $b['who'] = $r['guest_label'] ?: trim(($r['first_name'] ?? '') . ' ' . ($r['last_name'] ?? ''));
             if ($staff || $mine) {
-                $b['who'] = $r['guest_label'] ?: trim(($r['first_name'] ?? '') . ' ' . ($r['last_name'] ?? ''));
                 $b['state'] = self::state($r);
                 $b['status'] = $r['status'];
             }
@@ -65,7 +65,7 @@ final class Calendar
     public static function week(string $date, string $mode, ?array $viewer = null): array
     {
         $ws = T::weekStart($date);
-        Series::materialize(max(T::addDays($ws, 6), T::addDays(Clock::today(), 14)));
+        Series::materialize(Series::horizon(T::addDays($ws, 6)));
         $days = [];
         for ($i = 0; $i < 7; $i++) {
             $d = T::addDays($ws, $i);
